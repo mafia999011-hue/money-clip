@@ -147,10 +147,13 @@ if (detectLiveBtn) {
         if (reframeModeSelect) {
           reframeModeSelect.value = 'split_gaming';
         }
+        liveCaptureStatus.textContent = `🔴 Stream is LIVE (${data.uploader || 'Streamer'}). Select Capture Length and click Capture & Clip!`;
       } else {
         liveStreamCard.style.display = 'none';
-        captureLiveBtn.disabled = true;
-        showToast(data.error ? `Stream check: ${data.error}` : 'Streamer is currently OFFLINE', 'error');
+        captureLiveBtn.disabled = false;
+        const msg = data.error || 'Streamer is currently OFFLINE';
+        liveCaptureStatus.textContent = `⚠️ ${msg}`;
+        showToast(`Stream check: ${msg}`, 'error');
       }
     } catch (err) {
       showToast(`Error checking stream: ${err.message}`, 'error');
@@ -161,33 +164,78 @@ if (detectLiveBtn) {
   });
 }
 
+if (liveStreamUrlInput && captureLiveBtn) {
+  liveStreamUrlInput.addEventListener('input', () => {
+    captureLiveBtn.disabled = liveStreamUrlInput.value.trim().length <= 4;
+  });
+  liveStreamUrlInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && detectLiveBtn) {
+      e.preventDefault();
+      detectLiveBtn.click();
+    }
+  });
+}
+
 if (captureLiveBtn) {
   captureLiveBtn.addEventListener('click', async () => {
     const url = liveStreamUrlInput.value.trim();
-    if (!url) return;
+    if (!url) {
+      showToast('Please enter a Twitch, Kick, or YouTube Live stream URL', 'info');
+      return;
+    }
     captureLiveBtn.disabled = true;
-    liveCaptureStatus.textContent = `🔴 Capturing ${selectedLiveDuration}s live broadcast snippet...`;
+    liveCaptureStatus.textContent = `🔴 Connecting & capturing ${selectedLiveDuration}s live broadcast snippet...`;
     showToast(`Capturing live ${selectedLiveDuration}s snippet...`);
     try {
       const res = await fetch('/api/fetch_url', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url, live_duration: selectedLiveDuration })
+        body: JSON.stringify({ url, live_duration: selectedLiveDuration, is_live_mode: true })
       });
       const data = await res.json();
-      if (data.video_id) {
+
+      if (data.task_id) {
+        // Poll asynchronous live snippet capture progress
+        const pollLive = setInterval(async () => {
+          try {
+            const sRes = await fetch(`/api/download_status/${data.task_id}`);
+            const sData = await sRes.json();
+            if (sData.status === 'downloading') {
+              liveCaptureStatus.textContent = `🔴 ${sData.message || `Capturing live stream snippet (${selectedLiveDuration}s)...`}`;
+            } else if (sData.status === 'completed') {
+              clearInterval(pollLive);
+              captureLiveBtn.disabled = false;
+              const resData = sData.result || {};
+              currentVideoId = resData.video_id;
+              liveCaptureStatus.textContent = `✅ Ready: [LIVE] ${resData.title} (${Math.round(resData.duration || selectedLiveDuration)}s)`;
+              generateBtn.disabled = false;
+              showToast(`Captured live snippet: ${resData.title}! Click Generate Viral Clips.`);
+            } else if (sData.status === 'failed') {
+              clearInterval(pollLive);
+              captureLiveBtn.disabled = false;
+              liveCaptureStatus.textContent = `Failed: ${sData.error || 'Live stream capture failed'}`;
+              showToast(sData.error || 'Live stream capture failed', 'error');
+            }
+          } catch (pollErr) {
+            clearInterval(pollLive);
+            captureLiveBtn.disabled = false;
+            liveCaptureStatus.textContent = `Error: ${pollErr.message}`;
+          }
+        }, 800);
+      } else if (data.video_id) {
         currentVideoId = data.video_id;
-        liveCaptureStatus.textContent = `✅ Ready: [LIVE] ${data.title} (${Math.round(data.duration || 0)}s)`;
+        liveCaptureStatus.textContent = `✅ Ready: [LIVE] ${data.title} (${Math.round(data.duration || selectedLiveDuration)}s)`;
         generateBtn.disabled = false;
+        captureLiveBtn.disabled = false;
         showToast('Live snippet captured! Click Generate Viral Clips.');
       } else {
         liveCaptureStatus.textContent = `Failed: ${data.error || 'Could not capture stream'}`;
-        showToast(`Capture failed: ${data.error}`, 'error');
+        showToast(`Capture failed: ${data.error || 'Unknown error'}`, 'error');
+        captureLiveBtn.disabled = false;
       }
     } catch (err) {
       liveCaptureStatus.textContent = `Error: ${err.message}`;
       showToast(`Capture error: ${err.message}`, 'error');
-    } finally {
       captureLiveBtn.disabled = false;
     }
   });

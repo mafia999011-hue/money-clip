@@ -104,6 +104,7 @@ def fetch_online_video():
     data = request.json or {}
     url = data.get("url", "").strip()
     live_duration = int(data.get("live_duration", 180))
+    is_live_mode = bool(data.get("is_live_mode", False))
     if not url:
         return jsonify({"error": "No video link provided"}), 400
 
@@ -111,7 +112,7 @@ def fetch_online_video():
     download_tasks[task_id] = {
         "status": "downloading",
         "progress": 10,
-        "message": "Resolving video format & metadata...",
+        "message": "Connecting to live broadcast..." if is_live_mode else "Resolving video format & metadata...",
         "result": None,
         "error": None
     }
@@ -126,7 +127,8 @@ def fetch_online_video():
                 url,
                 app.config["UPLOAD_FOLDER"],
                 live_duration=live_duration,
-                progress_callback=update_dl_progress
+                progress_callback=update_dl_progress,
+                is_live_mode=is_live_mode
             )
             download_tasks[task_id]["status"] = "completed"
             download_tasks[task_id]["progress"] = 100

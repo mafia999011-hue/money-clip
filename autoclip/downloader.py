@@ -19,24 +19,48 @@ def detect_platform(url: str) -> str:
         return "Kick"
     return "Web Video"
 
-def download_online_video(url: str, output_dir: str, live_duration: int = 180, progress_callback = None) -> dict:
+def download_online_video(url: str, output_dir: str, live_duration: int = 180, progress_callback = None, is_live_mode: bool = False) -> dict:
     """
     High-speed online video downloader for YouTube, Twitch, TikTok, etc.
     Optimized with multi-fragment concurrent downloading, 10MB chunking to bypass
     YouTube ISP throttling, and direct android client resolution for instant 2-3s fetch.
     """
     os.makedirs(output_dir, exist_ok=True)
+    url = (url or "").strip()
+    if url and not url.startswith(("http://", "https://")):
+        url = "https://" + url
     platform = detect_platform(url)
 
-    # If user explicitly provided a known live broadcast URL pattern
-    is_explicit_live = any(x in url.lower() for x in ["/live", "/channel/", "twitch.tv/"]) and "watch?v=" not in url.lower()
-    if is_explicit_live:
+    # Direct Live Studio capture: single-pass extract & record, never fall through to full-stream yt-dlp download
+    if is_live_mode:
+        try:
+            return LiveStreamRecorder.record_live_snippet(
+                url=url,
+                output_dir=output_dir,
+                duration_seconds=int(live_duration or 60),
+                progress_callback=progress_callback
+            )
+        except Exception as live_err:
+            err_text = str(live_err)
+            if any(x in err_text.lower() for x in ["not currently live", "offline", "not live", "does not exist"]):
+                raise RuntimeError("Channel is currently offline.")
+            clean_err = re.sub(r'ERROR:\s*\[.*?\]\s*', '', err_text).strip()
+            raise RuntimeError(clean_err or "Stream is currently offline.")
+
+    # Automatic live stream detection when a channel/live link is pasted in the URL tab
+    url_l = url.lower()
+    is_live_candidate = (
+        "/live" in url_l or
+        ("twitch.tv/" in url_l and "/videos/" not in url_l and "/clip/" not in url_l and "clips.twitch.tv" not in url_l) or
+        ("kick.com/" in url_l and "/video/" not in url_l and "/clips/" not in url_l)
+    )
+    if is_live_candidate:
         live_info = LiveStreamRecorder.inspect_url(url)
         if live_info.get("is_live"):
             return LiveStreamRecorder.record_live_snippet(
                 url=url,
                 output_dir=output_dir,
-                duration_seconds=live_duration,
+                duration_seconds=int(live_duration or 180),
                 progress_callback=progress_callback
             )
 
@@ -92,9 +116,23 @@ def download_online_video(url: str, output_dir: str, live_duration: int = 180, p
             ydl_opts['cookiefile'] = c_path
             break
     
+    def _live_guard(info, incomplete=False):
+        if info.get("is_live") or info.get("live_status") == "is_live":
+            return "IS_LIVE_STREAM"
+        return None
+
+    ydl_opts['match_filter'] = _live_guard
+
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=True)
+            if info and (info.get("is_live") or info.get("live_status") == "is_live"):
+                return LiveStreamRecorder.record_live_snippet(
+                    url=url,
+                    output_dir=output_dir,
+                    duration_seconds=int(live_duration or 180),
+                    progress_callback=progress_callback
+                )
             filename = ydl.prepare_filename(info)
             base, _ = os.path.splitext(filename)
             final_filename = f"{base}.mp4"
@@ -113,7 +151,17 @@ def download_online_video(url: str, output_dir: str, live_duration: int = 180, p
             }
     except Exception as e:
         err_msg = str(e)
-        if "Sign in to confirm your age" in err_msg or "inappropriate for some users" in err_msg:
+        if any(x in err_msg.lower() for x in ["is live", "live-from-start", "live stream recording is not available"]):
+            try:
+                return LiveStreamRecorder.record_live_snippet(
+                    url=url,
+                    output_dir=output_dir,
+                    duration_seconds=int(live_duration or 180),
+                    progress_callback=progress_callback
+                )
+            except Exception as live_err:
+                raise RuntimeError(f"Ongoing live broadcast detected, but capture failed: {live_err}")
+        elif "Sign in to confirm your age" in err_msg or "inappropriate for some users" in err_msg:
             raise RuntimeError(
                 "This video is Age-Restricted (18+) by YouTube and requires login authentication. "
                 "To process it: 1) Download the MP4 and drop it into the 'Upload Video' tab, or "
