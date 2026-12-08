@@ -263,7 +263,25 @@ class AutoClipPipeline:
                 "social_copy": clip.get("social_copy", {}),
                 "video_file": os.path.basename(clip_output_path),
                 "download_url": f"/download/{os.path.basename(clip_output_path)}",
-                "preview_url": f"/stream/{os.path.basename(clip_output_path)}"
+                "preview_url": f"/stream/{os.path.basename(clip_output_path)}",
+                "source_video": os.path.basename(video_path),
+                "original_duration": round(video_duration, 2),
+                "words": precise_words,
+                "settings": {
+                    "reframe_mode": reframe_mode,
+                    "aspect_ratio": aspect_ratio,
+                    "subtitle_preset": subtitle_preset,
+                    "enable_emojis": enable_emojis,
+                    "video_quality": video_quality,
+                    "show_hook_header": show_hook_header,
+                    "enable_dynamic_zoom": enable_dynamic_zoom,
+                    "enable_progress_bar": enable_progress_bar,
+                    "enable_color_pop": enable_color_pop,
+                    "enable_audio_boost": enable_audio_boost,
+                    "enable_hook_sfx": enable_hook_sfx,
+                    "enable_seamless_loop": enable_seamless_loop,
+                    "dub_language": dub_language,
+                },
             })
 
         # Save to persistent history

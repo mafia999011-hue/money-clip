@@ -3,6 +3,7 @@ import io
 import json
 import uuid
 import time
+import subprocess
 import zipfile
 import threading
 import traceback
@@ -12,6 +13,10 @@ from autoclip.pipeline import AutoClipPipeline
 from autoclip.downloader import download_online_video
 from autoclip.storage import HistoryStorage
 from autoclip.telemetry import TelemetryStore
+from autoclip.subtitler import SubtitleGenerator
+from autoclip.renderer import VideoRenderer
+from autoclip.reframer import VideoReframer
+from autoclip.gemini_client import GeminiClipperClient
 
 app = Flask(__name__)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -64,6 +69,10 @@ def index():
 @app.route("/history")
 def history_page():
     return render_template("history.html")
+
+@app.route("/studio")
+def studio_page():
+    return render_template("studio.html")
 
 @app.route("/diagnostics")
 def diagnostics_page():
@@ -308,6 +317,284 @@ def status(task_id):
 def stream_video(filename):
     safe_name = os.path.basename(filename)
     return send_from_directory(app.config["OUTPUT_FOLDER"], safe_name, mimetype="video/mp4")
+
+@app.route("/upload/<filename>")
+def stream_upload(filename):
+    safe_name = os.path.basename(filename)
+    return send_from_directory(app.config["UPLOAD_FOLDER"], safe_name, mimetype="video/mp4")
+
+@app.route("/api/studio/list", methods=["GET"])
+def studio_list_clips():
+    clips = history_storage.get_all_clips()
+    uploads = []
+    if os.path.exists(app.config["UPLOAD_FOLDER"]):
+        for fn in sorted(os.listdir(app.config["UPLOAD_FOLDER"])):
+            if fn.endswith((".mp4", ".mov", ".mkv")) and not fn.startswith("snippet_"):
+                uploads.append(fn)
+    return jsonify({"clips": clips, "uploads": uploads})
+
+@app.route("/api/studio/clip/<filename>", methods=["GET"])
+def studio_get_clip(filename):
+    safe_name = os.path.basename(filename)
+    clip = history_storage.get_clip_by_file(safe_name)
+    if not clip:
+        return jsonify({"error": "Clip not found in library"}), 404
+
+    clip_data = dict(clip)
+    source_name = clip_data.get("source_video", "")
+    has_source = bool(source_name and os.path.exists(os.path.join(app.config["UPLOAD_FOLDER"], os.path.basename(source_name))))
+    clip_data["has_source"] = has_source
+    clip_data["source_url"] = f"/upload/{os.path.basename(source_name)}" if has_source else ""
+
+    # Determine original source duration if available
+    if has_source and not clip_data.get("original_duration"):
+        info = VideoReframer.get_video_info(os.path.join(app.config["UPLOAD_FOLDER"], os.path.basename(source_name)))
+        clip_data["original_duration"] = info.get("duration", max(30.0, float(clip_data.get("end_time", 30.0))))
+
+    # Backfill words from existing .ass file if older clip didn't save words JSON
+    if not clip_data.get("words"):
+        base, _ = os.path.splitext(safe_name)
+        ass_path = os.path.join(app.config["OUTPUT_FOLDER"], f"{base}.ass")
+        clip_data["words"] = SubtitleGenerator.parse_ass_words(ass_path)
+
+    clip_data.setdefault("settings", {
+        "reframe_mode": "blurred_background",
+        "aspect_ratio": clip_data.get("aspect_ratio", "9:16"),
+        "subtitle_preset": "hormozi",
+        "enable_emojis": True,
+        "video_quality": clip_data.get("quality", "1080p"),
+        "show_hook_header": True,
+        "enable_dynamic_zoom": True,
+        "enable_progress_bar": True,
+        "enable_color_pop": True,
+        "enable_audio_boost": True,
+        "enable_hook_sfx": True,
+        "enable_seamless_loop": True,
+    })
+    return jsonify(clip_data)
+
+@app.route("/api/studio/retranscribe", methods=["POST"])
+def studio_retranscribe():
+    data = request.json or {}
+    source_video = os.path.basename(data.get("source_video", ""))
+    clip_file = os.path.basename(data.get("video_file", ""))
+    start_time = float(data.get("start_time", 0.0))
+    end_time = float(data.get("end_time", start_time + 20.0))
+    caption_language = data.get("caption_language", "auto")
+
+    src_path = os.path.join(app.config["UPLOAD_FOLDER"], source_video) if source_video else ""
+    if not (src_path and os.path.exists(src_path)):
+        src_path = os.path.join(app.config["OUTPUT_FOLDER"], clip_file) if clip_file else ""
+        start_time = 0.0
+        end_time = max(1.0, end_time - float(data.get("orig_start", 0.0)))
+
+    if not src_path or not os.path.exists(src_path):
+        return jsonify({"error": "Source video not found on disk"}), 404
+
+    duration = max(1.0, end_time - start_time)
+    try:
+        client = GeminiClipperClient(api_key=api_key_store["key"], video_context=f"studio:{os.path.basename(src_path)}")
+        words = client.transcribe_clip_audio(
+            audio_path=src_path,
+            start_time=start_time,
+            duration=duration,
+            caption_language=caption_language,
+        )
+        return jsonify({"status": "ok", "words": words})
+    except Exception as e:
+        TelemetryStore.record_error(
+            stage="Studio Re-Transcribe",
+            message=str(e),
+            video_name=os.path.basename(src_path),
+            error_type=type(e).__name__,
+        )
+        return jsonify({"error": str(e)}), 500
+
+@app.route("/api/studio/render", methods=["POST"])
+def studio_render():
+    data = request.json or {}
+    mode = data.get("mode", "preview")  # "preview" or "export"
+    video_file = os.path.basename(data.get("video_file", ""))
+    source_video = os.path.basename(data.get("source_video", ""))
+    start_time = max(0.0, float(data.get("start_time", 0.0)))
+    end_time = max(start_time + 1.0, float(data.get("end_time", start_time + 15.0)))
+    words = data.get("words", [])
+    title = data.get("title", "Edited Clip")
+    hook_headline = data.get("hook_headline", "")
+    settings = data.get("settings", {})
+
+    src_path = os.path.join(app.config["UPLOAD_FOLDER"], source_video) if source_video else ""
+    use_source = bool(src_path and os.path.exists(src_path))
+
+    if not use_source:
+        clip_path = os.path.join(app.config["OUTPUT_FOLDER"], video_file)
+        if not video_file or not os.path.exists(clip_path):
+            return jsonify({"error": "Neither source video nor clip file exists on disk"}), 404
+        src_path = clip_path
+
+    task_id = f"st_{uuid.uuid4().hex[:8]}"
+    tasks[task_id] = {
+        "status": "processing",
+        "progress": 10,
+        "message": "Preparing Money Clip Studio render...",
+        "result": None,
+        "error": None
+    }
+
+    def run_studio_worker():
+        seg_path = ""
+        try:
+            clip_dur = round(end_time - start_time, 2)
+            base_name = os.path.splitext(video_file)[0] if video_file else f"studio_{uuid.uuid4().hex[:6]}"
+            if mode == "preview":
+                out_name = f"studio_preview_{base_name[:28]}.mp4"
+                render_quality = "720p"
+            else:
+                # Overwrite edited version or create clean exported filename
+                clean_base = base_name[:-7] if base_name.endswith("_edited") else base_name
+                out_name = f"{clean_base}_edited.mp4"
+                render_quality = settings.get("video_quality", "1080p")
+
+            out_path = os.path.join(app.config["OUTPUT_FOLDER"], out_name)
+            ass_path = os.path.join(app.config["OUTPUT_FOLDER"], f"{os.path.splitext(out_name)[0]}.ass")
+            seg_path = os.path.join(app.config["OUTPUT_FOLDER"], f"{os.path.splitext(out_name)[0]}_seg.mp4")
+
+            tasks[task_id]["progress"] = 25
+            tasks[task_id]["message"] = f"Trimming clip ({start_time:.2f}s -> {end_time:.2f}s)..."
+
+            cut_cmd = [
+                "ffmpeg", "-y",
+                "-accurate_seek",
+                "-ss", f"{start_time:.3f}",
+                "-t", f"{clip_dur:.3f}",
+                "-i", src_path,
+                "-c:v", "libx264", "-preset", "ultrafast",
+                "-c:a", "aac",
+                "-avoid_negative_ts", "make_zero",
+                seg_path,
+            ]
+            cut_res = subprocess.run(cut_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            if cut_res.returncode != 0 or not os.path.exists(seg_path):
+                render_src = src_path
+                r_start = start_time
+                r_end = end_time
+            else:
+                render_src = seg_path
+                r_start = 0.0
+                r_end = clip_dur
+
+            tasks[task_id]["progress"] = 50
+            tasks[task_id]["message"] = "Building edited subtitles & AI emojis..."
+
+            aspect_ratio = settings.get("aspect_ratio", "9:16")
+            subtitle_preset = settings.get("subtitle_preset", "hormozi")
+            enable_emojis = bool(settings.get("enable_emojis", True))
+            show_hook_header = bool(settings.get("show_hook_header", True))
+
+            ass_file, emoji_events = SubtitleGenerator.generate_ass(
+                words=words,
+                clip_start=0.0,
+                clip_end=clip_dur,
+                output_ass_path=ass_path,
+                preset_name=subtitle_preset,
+                aspect_ratio=aspect_ratio,
+                enable_emojis=enable_emojis,
+                words_per_group=2,
+                video_quality=render_quality,
+                hook_headline=hook_headline,
+                show_hook_header=show_hook_header,
+            )
+
+            tasks[task_id]["progress"] = 70
+            tasks[task_id]["message"] = f"Rendering {mode} ({render_quality}, {aspect_ratio})..."
+
+            # If trimming an already-rendered clip without source video, avoid double-burning progress/hook
+            reframe_mode = settings.get("reframe_mode", "blurred_background") if use_source else "center_crop"
+
+            VideoRenderer.render_clip(
+                video_path=render_src,
+                start_time=r_start,
+                end_time=r_end,
+                output_path=out_path,
+                reframe_mode=reframe_mode,
+                aspect_ratio=aspect_ratio,
+                ass_path=ass_file,
+                video_quality=render_quality,
+                enable_dynamic_zoom=bool(settings.get("enable_dynamic_zoom", True)) if use_source else False,
+                enable_progress_bar=bool(settings.get("enable_progress_bar", True)),
+                enable_color_pop=bool(settings.get("enable_color_pop", True)) if use_source else False,
+                enable_audio_boost=bool(settings.get("enable_audio_boost", True)),
+                subtitle_preset=subtitle_preset,
+                enable_hook_sfx=bool(settings.get("enable_hook_sfx", True)) if use_source else False,
+                enable_seamless_loop=bool(settings.get("enable_seamless_loop", True)),
+                emoji_events=emoji_events,
+            )
+
+            if seg_path and os.path.exists(seg_path):
+                try:
+                    os.remove(seg_path)
+                except Exception:
+                    pass
+
+            cache_bust = int(time.time())
+            result_payload = {
+                "mode": mode,
+                "video_file": out_name,
+                "preview_url": f"/stream/{out_name}?t={cache_bust}",
+                "download_url": f"/download/{out_name}",
+                "duration": clip_dur,
+                "start_time": start_time,
+                "end_time": end_time,
+                "quality": render_quality,
+                "aspect_ratio": aspect_ratio,
+            }
+
+            if mode == "export":
+                orig_clip = history_storage.get_clip_by_file(video_file) or {}
+                export_entry = dict(orig_clip)
+                export_entry.update({
+                    "id": orig_clip.get("id", 1),
+                    "title": title,
+                    "hook_headline": hook_headline,
+                    "start_time": start_time,
+                    "end_time": end_time,
+                    "duration": clip_dur,
+                    "quality": render_quality,
+                    "aspect_ratio": aspect_ratio,
+                    "video_file": out_name,
+                    "download_url": f"/download/{out_name}",
+                    "preview_url": f"/stream/{out_name}",
+                    "source_video": source_video,
+                    "words": words,
+                    "settings": settings,
+                })
+                history_storage.upsert_clip(export_entry)
+
+            tasks[task_id]["status"] = "completed"
+            tasks[task_id]["progress"] = 100
+            tasks[task_id]["message"] = "Studio render complete!"
+            tasks[task_id]["result"] = result_payload
+        except Exception as e:
+            if seg_path and os.path.exists(seg_path):
+                try:
+                    os.remove(seg_path)
+                except Exception:
+                    pass
+            tasks[task_id]["status"] = "failed"
+            tasks[task_id]["error"] = str(e)
+            TelemetryStore.record_error(
+                stage="Studio Render",
+                message=str(e),
+                video_name=video_file or source_video,
+                error_type=type(e).__name__,
+                details=traceback.format_exc()[-1000:],
+            )
+
+    thread = threading.Thread(target=run_studio_worker)
+    thread.daemon = True
+    thread.start()
+
+    return jsonify({"task_id": task_id, "status": "started"})
 
 @app.route("/download/<filename>")
 def download_clip(filename):

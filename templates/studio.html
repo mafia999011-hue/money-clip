@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Money Clip Studio — Timeline Video Editor</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div class="app-container studio-shell">
+    <!-- Top Bar -->
+    <header class="header">
+      <div class="logo">
+        <span class="logo-icon">💰</span>
+        <h1>Money<span>Clip</span></h1>
+        <span class="badge">Studio Editor</span>
+      </div>
+
+      <nav class="nav-links">
+        <a href="/" class="nav-link">⚡ Clipper</a>
+        <a href="/studio" class="nav-link active">✂️ Studio</a>
+        <a href="/history" class="nav-link">📁 Library</a>
+        <a href="/diagnostics" class="nav-link">📊 API &amp; Errors</a>
+      </nav>
+
+      <div class="studio-top-actions">
+        <select id="studioClipSelect" class="studio-clip-select" title="Choose a clip to edit">
+          <option value="">Loading clips...</option>
+        </select>
+        <button type="button" id="renderPreviewBtn" class="btn-studio-preview" disabled>
+          👁️ Render Preview
+        </button>
+        <button type="button" id="exportClipBtn" class="btn-studio-export" disabled>
+          🚀 Export Clip
+        </button>
+        <a id="studioDownloadLink" class="btn-studio-dl" style="display: none;" download>
+          ⬇️ Download
+        </a>
+      </div>
+    </header>
+
+    <!-- Render Progress Strip -->
+    <div id="studioProgressBarWrap" class="studio-render-banner" style="display: none;">
+      <div class="studio-render-info">
+        <span id="studioProgressMsg">Preparing render...</span>
+        <strong id="studioProgressPct">0%</strong>
+      </div>
+      <div class="progress-bar-container" style="margin: 6px 0 0;">
+        <div class="progress-bar-fill" id="studioProgressFill"></div>
+      </div>
+    </div>
+
+    <!-- Studio Workspace -->
+    <main class="studio-workspace">
+      <!-- Center Split: Video Monitor + Inspector -->
+      <div class="studio-main-grid">
+        <!-- Left: Video Preview Monitor -->
+        <section class="card studio-monitor-card">
+          <div class="monitor-top-bar">
+            <div class="monitor-mode-pills">
+              <button type="button" class="mon-pill active" id="modeLiveBtn">⚡ Live Timeline Preview</button>
+              <button type="button" class="mon-pill" id="modeRenderedBtn" disabled>🎬 Rendered Draft</button>
+            </div>
+            <span class="source-mode-badge" id="sourceModeBadge">Checking source...</span>
+          </div>
+
+          <!-- Aspect-Aware Monitor Stage -->
+          <div class="studio-stage-wrap">
+            <div class="studio-stage ratio-9-16" id="studioStage">
+              <video id="studioVideo" playsinline preload="auto"></video>
+              <video id="renderedPreviewVideo" playsinline controls loop style="display: none;"></video>
+
+              <!-- Live WYSIWYG Overlays (active in Live Timeline Preview) -->
+              <div id="liveOverlayLayer" class="live-overlay-layer">
+                <div id="liveHookEmoji" class="live-hook-emoji">🤯</div>
+                <div id="liveHookBanner" class="live-hook-banner">HOOK HEADLINE</div>
+                <div id="liveCaptionEmoji" class="live-caption-emoji"></div>
+                <div id="liveCaptionBox" class="live-caption-box">SUBTITLES PREVIEW</div>
+                <div id="liveProgressTrack" class="live-progress-track">
+                  <div id="liveProgressFill" class="live-progress-fill"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Transport Controls -->
+          <div class="studio-transport">
+            <div class="transport-left">
+              <button type="button" id="btnPlayPause" class="t-btn t-btn-play" title="Play / Pause (Space)">▶️</button>
+              <button type="button" id="btnStepBack" class="t-btn" title="Step -0.1s">⏪ 0.1s</button>
+              <button type="button" id="btnStepFwd" class="t-btn" title="Step +0.1s">0.1s ⏩</button>
+              <button type="button" id="btnJumpIn" class="t-btn" title="Jump to Trim In">[ In</button>
+              <button type="button" id="btnJumpOut" class="t-btn" title="Jump to Trim Out">Out ]</button>
+            </div>
+
+            <div class="transport-time">
+              <span id="timePlayhead">00:00.00</span> / <span id="timeClipDur">00:00.00</span>
+            </div>
+
+            <div class="transport-right">
+              <label class="loop-toggle">
+                <input type="checkbox" id="chkLoopTrim" checked>
+                <span>🔁 Loop Clip</span>
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right: Editing Inspector -->
+        <section class="card studio-inspector-card">
+          <div class="inspector-tabs">
+            <button type="button" class="insp-tab active" data-tab="subtitles">💬 Subtitles &amp; Timing</button>
+            <button type="button" class="insp-tab" data-tab="style">🎨 Hook &amp; Style</button>
+          </div>
+
+          <!-- Tab 1: Subtitles & Timing -->
+          <div id="tabSubtitles" class="insp-panel active">
+            <div class="timing-toolbar">
+              <div class="nudge-group">
+                <span class="nudge-label">Shift All:</span>
+                <button type="button" class="nudge-btn" data-shift="-0.25">-0.25s</button>
+                <button type="button" class="nudge-btn" data-shift="-0.05">-0.05s</button>
+                <button type="button" class="nudge-btn" data-shift="0.05">+0.05s</button>
+                <button type="button" class="nudge-btn" data-shift="0.25">+0.25s</button>
+              </div>
+              <div class="subtitle-tool-actions">
+                <button type="button" id="btnAddWord" class="btn-mini">+ Word</button>
+                <button type="button" id="btnRetranscribe" class="btn-mini btn-mini-ai" title="Use Gemini AI to re-sync subtitles to current trimmed audio">
+                  🤖 AI Re-Sync
+                </button>
+              </div>
+            </div>
+
+            <div id="wordsEditorList" class="words-editor-list">
+              <div class="empty-row">Select a clip to edit its word timings and subtitles.</div>
+            </div>
+          </div>
+
+          <!-- Tab 2: Hook & Style -->
+          <div id="tabStyle" class="insp-panel" style="display: none;">
+            <div class="style-form-grid">
+              <div class="form-field">
+                <label>Clip Title</label>
+                <input type="text" id="editClipTitle" class="studio-input" placeholder="Viral Clip Title">
+              </div>
+
+              <div class="form-field">
+                <label>Top Hook Banner Headline</label>
+                <input type="text" id="editHookHeadline" class="studio-input" placeholder="WAIT TILL THE END! 🤯">
+              </div>
+
+              <div class="form-row-2">
+                <div class="form-field">
+                  <label>Subtitle Style Preset</label>
+                  <select id="editSubtitlePreset" class="studio-input">
+                    <option value="hormozi">Hormozi Bold Yellow</option>
+                    <option value="mrbeast">MrBeast Neon Green</option>
+                    <option value="cyberpunk">Cyberpunk Cyan</option>
+                    <option value="sunset">Sunset Pink</option>
+                    <option value="devin">Devin Gold &amp; Red</option>
+                    <option value="minimal_clean">Clean White &amp; Blue</option>
+                    <option value="ali_abdaal">Ali Abdaal Minimalist</option>
+                    <option value="iman_gadzhi">Iman Gadzhi Luxury Gold</option>
+                    <option value="gaming_rgb">Gaming Neon RGB</option>
+                    <option value="vhs_retro">Retro 90s VHS</option>
+                    <option value="crimson_urgent">Crimson Red</option>
+                  </select>
+                </div>
+
+                <div class="form-field">
+                  <label>Reframe Layout</label>
+                  <select id="editReframeMode" class="studio-input">
+                    <option value="blurred_background">Blurred Background</option>
+                    <option value="center_crop">Center Crop</option>
+                    <option value="cinema_letterbox">Cinema Letterbox</option>
+                    <option value="split_gaming">Streamer Split (Cam+Game)</option>
+                    <option value="split_reaction">Reaction 50/50 Split</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="form-row-2">
+                <div class="form-field">
+                  <label>Aspect Ratio</label>
+                  <select id="editAspectRatio" class="studio-input">
+                    <option value="9:16">9:16 Vertical</option>
+                    <option value="1:1">1:1 Square</option>
+                    <option value="16:9">16:9 Landscape</option>
+                    <option value="4:5">4:5 Portrait</option>
+                  </select>
+                </div>
+
+                <div class="form-field">
+                  <label>Export Quality</label>
+                  <select id="editVideoQuality" class="studio-input">
+                    <option value="720p">720p Fast</option>
+                    <option value="1080p" selected>1080p Full HD</option>
+                    <option value="1440p">1440p QHD</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="studio-toggles-grid">
+                <label class="checkbox-label"><input type="checkbox" id="editShowHookHeader" checked> <span>🎯 Top Hook Banner</span></label>
+                <label class="checkbox-label"><input type="checkbox" id="editEnableEmojis" checked> <span>🔥 Full-Color Emojis</span></label>
+                <label class="checkbox-label"><input type="checkbox" id="editDynamicZoom" checked> <span>🎬 Micro-Zoom Cuts</span></label>
+                <label class="checkbox-label"><input type="checkbox" id="editProgressBar" checked> <span>⏳ Progress Bar</span></label>
+                <label class="checkbox-label"><input type="checkbox" id="editColorPop" checked> <span>🎨 Color Pop</span></label>
+                <label class="checkbox-label"><input type="checkbox" id="editAudioBoost" checked> <span>🔊 Voice Boost</span></label>
+                <label class="checkbox-label"><input type="checkbox" id="editHookSfx" checked> <span>💥 Opening Whoosh SFX</span></label>
+                <label class="checkbox-label"><input type="checkbox" id="editSeamlessLoop" checked> <span>🔄 Seamless Loop</span></label>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Bottom Multi-Track Editing Timeline -->
+      <section class="card studio-timeline-card">
+        <div class="timeline-header-bar">
+          <div class="trim-controls-group">
+            <span class="tl-badge">✂️ Trim Clip</span>
+            <label>In (s): <input type="number" id="inputTrimStart" step="0.1" min="0" class="trim-num-input"></label>
+            <button type="button" id="btnSetIn" class="btn-mini">Set In = Playhead</button>
+            <label>Out (s): <input type="number" id="inputTrimEnd" step="0.1" min="1" class="trim-num-input"></label>
+            <button type="button" id="btnSetOut" class="btn-mini">Set Out = Playhead</button>
+            <span class="trim-dur-pill">Clip Length: <strong id="trimDurationLabel">0.0s</strong></span>
+          </div>
+          <div class="tl-hint">Drag trim handles on Track 1, drag subtitle blocks on Track 2, or click ruler to scrub</div>
+        </div>
+
+        <div class="timeline-tracks-container" id="timelineContainer">
+          <!-- Playhead Line -->
+          <div class="timeline-playhead" id="timelinePlayhead" style="left: 0%;">
+            <div class="playhead-knob"></div>
+          </div>
+
+          <!-- Ruler -->
+          <div class="timeline-row">
+            <div class="track-label">⏱️ Ruler</div>
+            <div class="track-lane ruler-lane" id="rulerLane"></div>
+          </div>
+
+          <!-- Track 1: Source Video & Trim Handles -->
+          <div class="timeline-row">
+            <div class="track-label">🎞️ Video Trim</div>
+            <div class="track-lane video-trim-lane" id="videoTrimLane">
+              <div class="trim-mask-left" id="trimMaskLeft"></div>
+              <div class="trim-active-region" id="trimActiveRegion">
+                <div class="trim-handle trim-handle-left" id="trimHandleLeft" title="Drag to adjust Trim In"></div>
+                <span class="trim-region-label" id="trimRegionLabel">Selected Clip</span>
+                <div class="trim-handle trim-handle-right" id="trimHandleRight" title="Drag to adjust Trim Out"></div>
+              </div>
+              <div class="trim-mask-right" id="trimMaskRight"></div>
+            </div>
+          </div>
+
+          <!-- Track 2: Subtitles & Timing Blocks -->
+          <div class="timeline-row">
+            <div class="track-label">💬 Subtitles</div>
+            <div class="track-lane subtitle-blocks-lane" id="subtitleBlocksLane">
+              <!-- Populated dynamically -->
+            </div>
+          </div>
+
+          <!-- Track 3: Hook Banner Track -->
+          <div class="timeline-row">
+            <div class="track-label">🔥 Hook &amp; SFX</div>
+            <div class="track-lane hook-track-lane" id="hookTrackLane">
+              <div class="hook-track-block" id="hookTrackBlock">🔥 TOP HOOK BANNER + IMPACT SFX (0.0s – 4.5s)</div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toastContainer" class="toast-container"></div>
+  <script src="/static/js/studio.js"></script>
+</body>
+</html>

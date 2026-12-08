@@ -57,3 +57,32 @@ class HistoryStorage:
                 pass
 
         return True
+
+    def get_clip_by_file(self, video_file: str) -> dict:
+        clips = self.get_all_clips()
+        for c in clips:
+            if c.get("video_file") == video_file:
+                return c
+        return None
+
+    def upsert_clip(self, clip_data: dict):
+        v_file = clip_data.get("video_file")
+        if not v_file:
+            return
+        clips = self.get_all_clips()
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+        found = False
+        for idx, c in enumerate(clips):
+            if c.get("video_file") == v_file:
+                merged = dict(c)
+                merged.update(clip_data)
+                merged.setdefault("created_at", now_str)
+                clips[idx] = merged
+                found = True
+                break
+        if not found:
+            new_c = dict(clip_data)
+            new_c["created_at"] = now_str
+            clips.insert(0, new_c)
+        with open(self.data_file, "w", encoding="utf-8") as f:
+            json.dump(clips, f, indent=2)

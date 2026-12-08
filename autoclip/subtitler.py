@@ -352,3 +352,49 @@ class SubtitleGenerator:
             f.write("\n".join(ass_content))
 
         return output_ass_path, emoji_events
+
+    @staticmethod
+    def parse_ass_time(time_str: str) -> float:
+        parts = (time_str or "").strip().split(":")
+        if len(parts) != 3:
+            return 0.0
+        try:
+            return int(parts[0]) * 3600 + int(parts[1]) * 60 + float(parts[2])
+        except ValueError:
+            return 0.0
+
+    @classmethod
+    def parse_ass_words(cls, ass_path: str) -> list:
+        """Extracts editable word timings back out of an existing .ass file."""
+        if not ass_path or not os.path.exists(ass_path):
+            return []
+        words = []
+        try:
+            with open(ass_path, "r", encoding="utf-8") as f:
+                for line in f:
+                    if not line.startswith("Dialogue: 0,"):
+                        continue
+                    parts = line.split(",", 9)
+                    if len(parts) < 10:
+                        continue
+                    s_t = round(cls.parse_ass_time(parts[1]), 2)
+                    e_t = round(cls.parse_ass_time(parts[2]), 2)
+                    raw_text = parts[9].strip()
+                    # Match active highlighted word
+                    m = re.search(r'\{\\fscx1[23]\d[^}]*\}(.*?)\{\\fscx100', raw_text)
+                    word_txt = m.group(1) if m else re.sub(r'\{[^}]*\}', '', raw_text)
+                    em = extract_first_emoji(word_txt)
+                    clean_w = strip_emojis(word_txt).strip()
+                    if not clean_w:
+                        continue
+                    if not em:
+                        em = match_emoji_for_word(re.sub(r'[^A-Z0-9]', '', clean_w.upper()))
+                    words.append({
+                        "word": clean_w,
+                        "start": s_t,
+                        "end": max(s_t + 0.1, e_t),
+                        "emoji": em,
+                    })
+        except Exception:
+            pass
+        return words

@@ -821,12 +821,15 @@ function renderResults(result) {
           </div>
         </div>
 
-        <div class="card-action-buttons" style="display: flex; gap: 8px; margin-top: 10px;">
-          <button type="button" class="btn-preview-modal btn-sm" style="flex: 1; padding: 10px 12px; background: #1e293b; border: 1px solid #475569; color: #f8fafc; border-radius: 8px; cursor: pointer; font-weight: 700;">
-            ▶️ Fullscreen Preview
+        <div class="card-action-buttons" style="display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap;">
+          <a href="/studio?clip=${encodeURIComponent(clip.video_file)}" class="btn-sm" style="flex: 1; text-align: center; text-decoration: none; padding: 10px 10px; background: rgba(99, 102, 241, 0.25); border: 1px solid #6366f1; color: #e0e7ff; border-radius: 8px; font-weight: 700;">
+            ✂️ Edit Timeline
+          </a>
+          <button type="button" class="btn-preview-modal btn-sm" style="flex: 1; padding: 10px 10px; background: #1e293b; border: 1px solid #475569; color: #f8fafc; border-radius: 8px; cursor: pointer; font-weight: 700;">
+            ▶️ Preview
           </button>
           <a href="${clip.download_url}" class="btn-download" style="flex: 1;" download>
-            ⬇️ Download Short
+            ⬇️ Download
           </a>
         </div>
       </div>
