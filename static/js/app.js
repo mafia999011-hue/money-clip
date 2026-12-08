@@ -241,6 +241,24 @@ if (captureLiveBtn) {
   });
 }
 
+function refreshNavErrorBadge() {
+  const badge = document.getElementById('navErrorBadge');
+  if (!badge) return;
+  fetch('/api/diagnostics')
+    .then(r => r.json())
+    .then(d => {
+      const cnt = d.error_count || 0;
+      if (cnt > 0) {
+        badge.textContent = cnt;
+        badge.style.display = 'inline-block';
+      } else {
+        badge.style.display = 'none';
+      }
+    })
+    .catch(() => {});
+}
+refreshNavErrorBadge();
+
 // Init: check API key status & cookies status
 fetch('/api/config')
   .then(res => res.json())
@@ -690,11 +708,17 @@ function pollTask(taskId) {
         generateBtn.disabled = false;
         currentTaskId = taskId;
         renderResults(task.result);
-        showToast('All viral shorts rendered successfully!');
+        refreshNavErrorBadge();
+        if (task.result && task.result.used_fallback) {
+          showToast(`AI fallback used (${task.result.fallback_reason || 'Check API & Errors page'})`, 'error');
+        } else {
+          showToast('All viral shorts rendered successfully!');
+        }
       } else if (task.status === 'failed') {
         clearInterval(pollInterval);
         progressSection.style.display = 'none';
         generateBtn.disabled = false;
+        refreshNavErrorBadge();
         alert(`Generation failed: ${task.error}`);
         showToast(`Generation failed: ${task.error}`, 'error');
       }

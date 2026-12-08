@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>API Usage, Tokens &amp; Errors — Money Clip</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div class="app-container">
+    <!-- Header -->
+    <header class="header">
+      <div class="logo">
+        <span class="logo-icon">💰</span>
+        <h1>Money<span>Clip</span></h1>
+        <span class="badge">Diagnostics</span>
+      </div>
+
+      <nav class="nav-links">
+        <a href="/" class="nav-link">⚡ Studio</a>
+        <a href="/history" class="nav-link">📁 Saved Library</a>
+        <a href="/diagnostics" class="nav-link active">📊 API &amp; Errors</a>
+      </nav>
+
+      <div class="diag-header-actions">
+        <label class="diag-autorefresh">
+          <input type="checkbox" id="autoRefreshChk" checked>
+          <span>Auto-refresh (5s)</span>
+        </label>
+        <button type="button" id="refreshDiagBtn" class="btn-sm">🔄 Refresh</button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- KPI Overview -->
+      <section class="card diag-overview-card">
+        <div class="diag-title-row">
+          <div>
+            <h2>📊 API Calls, Token Usage &amp; Error Monitor</h2>
+            <p class="subtitle">Track every Gemini request, token consumption across models, and inspect errors caught while creating videos.</p>
+          </div>
+          <div class="diag-clear-group">
+            <button type="button" id="clearErrorsBtn" class="btn-danger-outline">🧹 Clear Errors</button>
+            <button type="button" id="clearAllBtn" class="btn-danger-outline">🗑️ Reset All Stats</button>
+          </div>
+        </div>
+
+        <div class="diag-kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Total API Calls</div>
+            <div class="kpi-value" id="kpiTotalCalls">0</div>
+            <div class="kpi-sub">
+              <span class="kpi-ok">✓ <strong id="kpiSuccessCalls">0</strong> OK</span>
+              <span class="kpi-err">✕ <strong id="kpiFailedCalls">0</strong> Failed</span>
+            </div>
+          </div>
+
+          <div class="kpi-card">
+            <div class="kpi-label">Total Tokens Used</div>
+            <div class="kpi-value" id="kpiTotalTokens">0</div>
+            <div class="kpi-sub">
+              <span>Prompt: <strong id="kpiPromptTokens">0</strong></span>
+              <span>Output: <strong id="kpiOutputTokens">0</strong></span>
+            </div>
+          </div>
+
+          <div class="kpi-card">
+            <div class="kpi-label">Video Processing Errors</div>
+            <div class="kpi-value kpi-value-err" id="kpiErrorCount">0</div>
+            <div class="kpi-sub">Logged across download, AI &amp; FFmpeg render</div>
+          </div>
+
+          <div class="kpi-card">
+            <div class="kpi-label">Success Rate</div>
+            <div class="kpi-value kpi-value-ok" id="kpiSuccessRate">100%</div>
+            <div class="kpi-sub" id="kpiActiveModels">No models called yet</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Breakdown by Model & Stage -->
+      <section class="diag-split-grid">
+        <div class="card">
+          <h3>🤖 Usage by AI Model</h3>
+          <div class="table-wrap">
+            <table class="diag-table">
+              <thead>
+                <tr>
+                  <th>Model</th>
+                  <th>Calls</th>
+                  <th>OK / Fail</th>
+                  <th>Prompt Tokens</th>
+                  <th>Output Tokens</th>
+                  <th>Total Tokens</th>
+                </tr>
+              </thead>
+              <tbody id="modelBreakdownBody">
+                <tr><td colspan="6" class="empty-row">No model usage recorded yet.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>⚙️ Usage by Pipeline Stage</h3>
+          <div class="table-wrap">
+            <table class="diag-table">
+              <thead>
+                <tr>
+                  <th>Stage</th>
+                  <th>Calls</th>
+                  <th>OK / Fail</th>
+                  <th>Total Tokens</th>
+                </tr>
+              </thead>
+              <tbody id="stageBreakdownBody">
+                <tr><td colspan="4" class="empty-row">No stage metrics recorded yet.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Error Log Section -->
+      <section class="card">
+        <div class="diag-section-head">
+          <div>
+            <h3>🚨 Video Making Error Log</h3>
+            <p class="subtitle">Exact failure reasons encountered during download, live capture, AI detection, transcription, or FFmpeg rendering.</p>
+          </div>
+          <select id="errorStageFilter" class="diag-select">
+            <option value="all">All Stages</option>
+            <option value="AI Viral Detection">AI Viral Detection</option>
+            <option value="Audio Transcription">Audio Transcription</option>
+            <option value="FFmpeg Render">FFmpeg Render</option>
+            <option value="Segment Pre-Cut">Segment Pre-Cut</option>
+            <option value="Video Download">Video Download</option>
+            <option value="Live Stream Capture">Live Stream Capture</option>
+            <option value="AI Dubbing">AI Dubbing</option>
+            <option value="Pipeline">Pipeline</option>
+          </select>
+        </div>
+
+        <div id="errorLogList" class="error-log-list">
+          <div class="empty-row">No video processing errors recorded.</div>
+        </div>
+      </section>
+
+      <!-- Recent API Calls Table -->
+      <section class="card">
+        <div class="diag-section-head">
+          <div>
+            <h3>📡 Recent Gemini API Call History</h3>
+            <p class="subtitle">Live request ledger showing HTTP status, latency, tokens, and any API errors (e.g. 503 high demand / 404 / quota).</p>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="diag-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Stage</th>
+                <th>Model</th>
+                <th>Status</th>
+                <th>Latency</th>
+                <th>Prompt</th>
+                <th>Output</th>
+                <th>Total Tokens</th>
+                <th>Video / Note</th>
+              </tr>
+            </thead>
+            <tbody id="apiCallsBody">
+              <tr><td colspan="9" class="empty-row">No API calls recorded yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script>
+    const fmtNum = (n) => Number(n || 0).toLocaleString();
+    const esc = (s) => String(s ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+    let latestData = null;
+
+    function showToast(msg, type = 'success') {
+      const c = document.getElementById('toastContainer');
+      const t = document.createElement('div');
+      t.className = `toast toast-${type}`;
+      t.textContent = msg;
+      c.appendChild(t);
+      setTimeout(() => t.remove(), 3000);
+    }
+
+    function renderErrors() {
+      const container = document.getElementById('errorLogList');
+      const filterVal = document.getElementById('errorStageFilter').value;
+      const errors = (latestData?.errors || []).filter(
+        (e) => filterVal === 'all' || e.stage === filterVal
+      );
+
+      if (!errors.length) {
+        container.innerHTML = '<div class="empty-row">🎉 No errors logged for this filter.</div>';
+        return;
+      }
+
+      container.innerHTML = errors.map((e) => `
+        <div class="error-entry-card">
+          <div class="error-entry-top">
+            <div class="error-entry-badges">
+              <span class="err-stage-pill">${esc(e.stage)}</span>
+              <span class="err-type-pill">${esc(e.error_type || 'Error')}</span>
+              ${e.model && e.model !== '-' ? `<span class="badge">${esc(e.model)}</span>` : ''}
+            </div>
+            <span class="err-time">${esc(e.timestamp)}</span>
+          </div>
+          <div class="error-video-ref">🎬 Context: <strong>${esc(e.video_name || 'N/A')}</strong></div>
+          <div class="error-msg-box">${esc(e.message)}</div>
+          ${e.details ? `<details class="error-details"><summary>View technical details / stderr</summary><pre>${esc(e.details)}</pre></details>` : ''}
+        </div>
+      `).join('');
+    }
+
+    async function loadDiagnostics() {
+      try {
+        const res = await fetch('/api/diagnostics');
+        const data = await res.json();
+        latestData = data;
+
+        const totals = data.totals || {};
+        const totalCalls = totals.total_calls || 0;
+        const okCalls = totals.success_calls || 0;
+        const failCalls = totals.failed_calls || 0;
+
+        document.getElementById('kpiTotalCalls').textContent = fmtNum(totalCalls);
+        document.getElementById('kpiSuccessCalls').textContent = fmtNum(okCalls);
+        document.getElementById('kpiFailedCalls').textContent = fmtNum(failCalls);
+        document.getElementById('kpiTotalTokens').textContent = fmtNum(totals.total_tokens);
+        document.getElementById('kpiPromptTokens').textContent = fmtNum(totals.prompt_tokens);
+        document.getElementById('kpiOutputTokens').textContent = fmtNum(totals.candidates_tokens);
+        document.getElementById('kpiErrorCount').textContent = fmtNum(data.error_count || 0);
+
+        const rate = totalCalls > 0 ? Math.round((okCalls / totalCalls) * 100) : 100;
+        document.getElementById('kpiSuccessRate').textContent = `${rate}%`;
+
+        const models = Object.keys(data.by_model || {});
+        document.getElementById('kpiActiveModels').textContent = models.length
+          ? `Models: ${models.slice(0, 3).join(', ')}`
+          : 'No models called yet';
+
+        // Model breakdown
+        const mBody = document.getElementById('modelBreakdownBody');
+        if (!models.length) {
+          mBody.innerHTML = '<tr><td colspan="6" class="empty-row">No model usage recorded yet.</td></tr>';
+        } else {
+          mBody.innerHTML = models.map((m) => {
+            const s = data.by_model[m];
+            return `<tr>
+              <td><code>${esc(m)}</code></td>
+              <td>${fmtNum(s.calls)}</td>
+              <td><span class="kpi-ok">${fmtNum(s.success)}</span> / <span class="kpi-err">${fmtNum(s.failed)}</span></td>
+              <td>${fmtNum(s.prompt_tokens)}</td>
+              <td>${fmtNum(s.candidates_tokens)}</td>
+              <td><strong>${fmtNum(s.total_tokens)}</strong></td>
+            </tr>`;
+          }).join('');
+        }
+
+        // Stage breakdown
+        const sBody = document.getElementById('stageBreakdownBody');
+        const stages = Object.keys(data.by_stage || {});
+        if (!stages.length) {
+          sBody.innerHTML = '<tr><td colspan="4" class="empty-row">No stage metrics recorded yet.</td></tr>';
+        } else {
+          sBody.innerHTML = stages.map((st) => {
+            const s = data.by_stage[st];
+            return `<tr>
+              <td><strong>${esc(st)}</strong></td>
+              <td>${fmtNum(s.calls)}</td>
+              <td><span class="kpi-ok">${fmtNum(s.success)}</span> / <span class="kpi-err">${fmtNum(s.failed)}</span></td>
+              <td><strong>${fmtNum(s.total_tokens)}</strong></td>
+            </tr>`;
+          }).join('');
+        }
+
+        // API calls log
+        const cBody = document.getElementById('apiCallsBody');
+        const calls = data.api_calls || [];
+        if (!calls.length) {
+          cBody.innerHTML = '<tr><td colspan="9" class="empty-row">No API calls recorded yet.</td></tr>';
+        } else {
+          cBody.innerHTML = calls.slice(0, 100).map((c) => {
+            const ok = c.status === 'success';
+            const statusPill = ok
+              ? `<span class="status-pill pill-ok">200 OK</span>`
+              : `<span class="status-pill pill-err">${c.http_status || 'ERR'} FAIL</span>`;
+            const note = c.error_message ? `<span class="call-err-note" title="${esc(c.error_message)}">${esc(c.error_message.slice(0, 80))}</span>` : esc(c.video_context || '-');
+            return `<tr>
+              <td class="mono-sm">${esc(c.timestamp)}</td>
+              <td>${esc(c.stage)}</td>
+              <td><code>${esc(c.model)}</code></td>
+              <td>${statusPill}</td>
+              <td>${fmtNum(c.duration_ms)} ms</td>
+              <td>${fmtNum(c.prompt_tokens)}</td>
+              <td>${fmtNum(c.candidates_tokens)}</td>
+              <td><strong>${fmtNum(c.total_tokens)}</strong></td>
+              <td>${note}</td>
+            </tr>`;
+          }).join('');
+        }
+
+        renderErrors();
+      } catch (err) {
+        console.error('Diagnostics load failed:', err);
+      }
+    }
+
+    document.getElementById('refreshDiagBtn').addEventListener('click', () => {
+      loadDiagnostics();
+      showToast('Diagnostics refreshed');
+    });
+
+    document.getElementById('errorStageFilter').addEventListener('change', renderErrors);
+
+    document.getElementById('clearErrorsBtn').addEventListener('click', async () => {
+      await fetch('/api/diagnostics/clear', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target: 'errors' })
+      });
+      showToast('Error logs cleared');
+      loadDiagnostics();
+    });
+
+    document.getElementById('clearAllBtn').addEventListener('click', async () => {
+      if (!confirm('Reset all API call counters, token stats, and error logs?')) return;
+      await fetch('/api/diagnostics/clear', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target: 'all' })
+      });
+      showToast('All telemetry reset');
+      loadDiagnostics();
+    });
+
+    loadDiagnostics();
+    setInterval(() => {
+      if (document.getElementById('autoRefreshChk').checked) {
+        loadDiagnostics();
+      }
+    }, 5000);
+  </script>
+</body>
+</html>

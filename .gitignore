@@ -31,3 +31,4 @@ app.pid
 server.log
 data/cookies.txt
 cookies.txt
+data/telemetry.json

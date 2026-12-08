@@ -7,6 +7,7 @@ from .subtitler import SubtitleGenerator
 from .renderer import VideoRenderer
 from .dubber import AIDubber, SUPPORTED_DUB_LANGUAGES
 from .storage import HistoryStorage
+from .telemetry import TelemetryStore
 
 class AutoClipPipeline:
     def __init__(self, api_key: str = None, output_dir: str = "output"):
@@ -39,6 +40,9 @@ class AutoClipPipeline:
             if progress_callback:
                 progress_callback(stage, percent)
 
+        video_label = os.path.basename(video_path)
+        self.client.video_context = video_label
+
         update_progress("Inspecting video metadata", 10)
         info = VideoReframer.get_video_info(video_path)
         video_duration = info.get("duration", 60.0)
@@ -56,6 +60,13 @@ class AutoClipPipeline:
         )
 
         clips_data = ai_result.get("clips", [])
+        if not clips_data:
+            TelemetryStore.record_error(
+                stage="AI Viral Detection",
+                message="Zero clips returned after viral analysis.",
+                video_name=video_label,
+            )
+            raise RuntimeError("Could not detect any clip segments in this video.")
         rendered_clips = []
         total_clips = len(clips_data)
 
@@ -97,7 +108,14 @@ class AutoClipPipeline:
                 "-avoid_negative_ts", "make_zero",
                 raw_segment_path
             ]
-            subprocess.run(cut_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            cut_res = subprocess.run(cut_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            if cut_res.returncode != 0 or not os.path.exists(raw_segment_path):
+                TelemetryStore.record_error(
+                    stage="Segment Pre-Cut",
+                    message=f"FFmpeg pre-cut failed for Clip {c_id}; falling back to direct source seek.",
+                    video_name=video_label,
+                    details=cut_res.stderr.decode("utf-8", errors="ignore")[-800:],
+                )
             render_source = raw_segment_path if os.path.exists(raw_segment_path) else video_path
             render_start = 0.0 if os.path.exists(raw_segment_path) else start_t
             render_end = clip_dur if os.path.exists(raw_segment_path) else end_t
@@ -167,8 +185,8 @@ class AutoClipPipeline:
                             dub_words.append({"word": tok, "start": w_s, "end": w_e})
                         precise_words = dub_words
 
-            # Generate ASS subtitles with Opus auto-emojis, active bounce, top hook banner, and punchy 2-word groups
-            SubtitleGenerator.generate_ass(
+            # Generate ASS subtitles + full-color emoji overlay events
+            ass_path, emoji_events = SubtitleGenerator.generate_ass(
                 words=precise_words,
                 clip_start=0.0,
                 clip_end=clip_dur,
@@ -184,24 +202,35 @@ class AutoClipPipeline:
 
             update_progress(f"Rendering Clip {c_id}/{total_clips}: {title} ({aspect_ratio}, {video_quality})", progress_pct)
 
-            VideoRenderer.render_clip(
-                video_path=render_source,
-                start_time=render_start,
-                end_time=render_end,
-                output_path=clip_output_path,
-                reframe_mode=reframe_mode,
-                aspect_ratio=aspect_ratio,
-                ass_path=ass_path,
-                video_quality=video_quality,
-                enable_dynamic_zoom=enable_dynamic_zoom,
-                enable_progress_bar=enable_progress_bar,
-                enable_color_pop=enable_color_pop,
-                enable_audio_boost=enable_audio_boost,
-                subtitle_preset=subtitle_preset,
-                audio_override_path=audio_override_path,
-                enable_hook_sfx=enable_hook_sfx,
-                enable_seamless_loop=enable_seamless_loop
-            )
+            try:
+                VideoRenderer.render_clip(
+                    video_path=render_source,
+                    start_time=render_start,
+                    end_time=render_end,
+                    output_path=clip_output_path,
+                    reframe_mode=reframe_mode,
+                    aspect_ratio=aspect_ratio,
+                    ass_path=ass_path,
+                    video_quality=video_quality,
+                    enable_dynamic_zoom=enable_dynamic_zoom,
+                    enable_progress_bar=enable_progress_bar,
+                    enable_color_pop=enable_color_pop,
+                    enable_audio_boost=enable_audio_boost,
+                    subtitle_preset=subtitle_preset,
+                    audio_override_path=audio_override_path,
+                    enable_hook_sfx=enable_hook_sfx,
+                    enable_seamless_loop=enable_seamless_loop,
+                    emoji_events=emoji_events
+                )
+            except Exception as render_err:
+                TelemetryStore.record_error(
+                    stage="FFmpeg Render",
+                    message=f"Render failed for Clip {c_id} ({title}): {render_err}",
+                    video_name=video_label,
+                    error_type=type(render_err).__name__,
+                    details=str(render_err)[-1200:],
+                )
+                raise
 
             # Clean up intermediate segment
             if os.path.exists(raw_segment_path):
@@ -248,5 +277,7 @@ class AutoClipPipeline:
         return {
             "summary": ai_result.get("full_summary", ""),
             "original_duration": video_duration,
+            "used_fallback": bool(ai_result.get("used_fallback", False)),
+            "fallback_reason": ai_result.get("fallback_reason", ""),
             "clips": rendered_clips
         }

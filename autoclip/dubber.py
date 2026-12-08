@@ -5,7 +5,9 @@ import uuid
 import urllib.request
 import urllib.parse
 import subprocess
+import time
 import requests
+from .telemetry import TelemetryStore
 
 SUPPORTED_DUB_LANGUAGES = {
     "none": "Original Audio (No Dubbing)",
@@ -50,20 +52,67 @@ CRITICAL RULES:
 - Keep roughly the same length and cadence so it fits video timing.
 - Do NOT add markdown, explanations, or quotes. Output ONLY the translated spoken sentence.
 """
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key={api_key}"
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.2, "maxOutputTokens": 200}
         }
-        try:
-            r = requests.post(url, json=payload, timeout=15)
-            if r.status_code == 200:
-                translated = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
-                # Clean any quotes or formatting
-                translated = re.sub(r'^["\']|["\']$', '', translated).strip()
-                return translated or source_text
-        except Exception as e:
-            print(f"[Money Clip Dubbing] Translation warning: {e}")
+        models_to_try = ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-flash-lite-latest"]
+        last_err = ""
+        for model in models_to_try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+            t0 = time.time()
+            try:
+                r = requests.post(url, json=payload, timeout=15)
+                latency_ms = int((time.time() - t0) * 1000)
+                if r.status_code == 200:
+                    res_json = r.json()
+                    usage = res_json.get("usageMetadata", {})
+                    TelemetryStore.record_api_call(
+                        stage="dub_translation",
+                        model=model,
+                        status="success",
+                        http_status=200,
+                        duration_ms=latency_ms,
+                        prompt_tokens=usage.get("promptTokenCount", 0),
+                        candidates_tokens=usage.get("candidatesTokenCount", 0),
+                        total_tokens=usage.get("totalTokenCount", 0),
+                        cached_tokens=usage.get("cachedContentTokenCount", 0),
+                        video_context=f"dub:{target_lang}",
+                    )
+                    translated = res_json["candidates"][0]["content"]["parts"][0]["text"].strip()
+                    translated = re.sub(r'^["\']|["\']$', '', translated).strip()
+                    return translated or source_text
+                else:
+                    last_err = f"{r.status_code}: {r.text[:200]}"
+                    TelemetryStore.record_api_call(
+                        stage="dub_translation",
+                        model=model,
+                        status="error",
+                        http_status=r.status_code,
+                        duration_ms=latency_ms,
+                        video_context=f"dub:{target_lang}",
+                        error_message=last_err,
+                    )
+            except Exception as e:
+                latency_ms = int((time.time() - t0) * 1000)
+                last_err = str(e)
+                TelemetryStore.record_api_call(
+                    stage="dub_translation",
+                    model=model,
+                    status="error",
+                    http_status=0,
+                    duration_ms=latency_ms,
+                    video_context=f"dub:{target_lang}",
+                    error_message=last_err,
+                )
+
+        if last_err:
+            TelemetryStore.record_error(
+                stage="AI Dubbing",
+                message=f"Translation failed across all models: {last_err}",
+                video_name=f"dub:{target_lang}",
+            )
+            print(f"[Money Clip Dubbing] Translation warning: {last_err}")
 
         return source_text
 

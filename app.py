@@ -5,11 +5,13 @@ import uuid
 import time
 import zipfile
 import threading
+import traceback
 from flask import Flask, request, jsonify, render_template, send_from_directory, send_file, Response
 from werkzeug.utils import secure_filename
 from autoclip.pipeline import AutoClipPipeline
 from autoclip.downloader import download_online_video
 from autoclip.storage import HistoryStorage
+from autoclip.telemetry import TelemetryStore
 
 app = Flask(__name__)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -62,6 +64,21 @@ def index():
 @app.route("/history")
 def history_page():
     return render_template("history.html")
+
+@app.route("/diagnostics")
+def diagnostics_page():
+    return render_template("diagnostics.html")
+
+@app.route("/api/diagnostics", methods=["GET"])
+def get_diagnostics():
+    return jsonify(TelemetryStore.get_summary())
+
+@app.route("/api/diagnostics/clear", methods=["POST"])
+def clear_diagnostics():
+    data = request.json or {}
+    target = data.get("target", "all")
+    TelemetryStore.clear_logs(target=target)
+    return jsonify({"status": "cleared", "target": target})
 
 @app.route("/api/history", methods=["GET"])
 def get_history():
@@ -136,6 +153,13 @@ def fetch_online_video():
         except Exception as e:
             download_tasks[task_id]["status"] = "failed"
             download_tasks[task_id]["error"] = str(e)
+            TelemetryStore.record_error(
+                stage="Live Stream Capture" if is_live_mode else "Video Download",
+                message=str(e),
+                video_name=url,
+                error_type=type(e).__name__,
+                details=traceback.format_exc()[-1000:],
+            )
 
     thread = threading.Thread(target=run_downloader)
     thread.daemon = True
@@ -259,6 +283,13 @@ def process():
         except Exception as e:
             tasks[task_id]["status"] = "failed"
             tasks[task_id]["error"] = str(e)
+            TelemetryStore.record_error(
+                stage="Pipeline",
+                message=str(e),
+                video_name=video_id,
+                error_type=type(e).__name__,
+                details=traceback.format_exc()[-1200:],
+            )
 
     thread = threading.Thread(target=run_worker)
     thread.daemon = True

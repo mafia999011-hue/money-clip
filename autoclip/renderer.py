@@ -125,7 +125,8 @@ class VideoRenderer:
         subtitle_preset: str = "hormozi",
         audio_override_path: str = None,
         enable_hook_sfx: bool = True,
-        enable_seamless_loop: bool = True
+        enable_seamless_loop: bool = True,
+        emoji_events: list = None
     ) -> str:
         """
         Extracts, reframes (to 9:16 vertical, 1:1 square, 16:9 landscape, or 4:5 portrait),
@@ -226,13 +227,13 @@ class VideoRenderer:
 
         if ass_path and os.path.exists(ass_path):
             escaped_ass = ass_path.replace("\\", "/").replace(":", r"\:").replace("'", r"\'")
-            filters.append(f"{last_v_stream}ass='{escaped_ass}'[v_out]")
-            last_v_stream = "[v_out]"
+            filters.append(f"{last_v_stream}ass='{escaped_ass}'[v_sub]")
+            last_v_stream = "[v_sub]"
         else:
-            filters.append(f"{last_v_stream}null[v_out]")
-            last_v_stream = "[v_out]"
+            filters.append(f"{last_v_stream}null[v_sub]")
+            last_v_stream = "[v_sub]"
 
-        # Audio handling: check for voiceover override, sound effects, and seamless loop fades
+        # Audio & Emoji extra inputs tracking
         fade_in_dur = 0.04  # Ultra-fast 40ms de-click fade-in
         loop_fade = 0.05 if enable_seamless_loop else 0.15
         fade_out_dur = min(loop_fade, duration / 5.0)
@@ -240,7 +241,6 @@ class VideoRenderer:
 
         has_override_audio = bool(audio_override_path and os.path.exists(audio_override_path))
         
-        # Determine extra audio inputs (dubbed voice and/or hook whoosh SFX)
         extra_inputs = []
         voice_stream = None
         sfx_stream = None
@@ -258,6 +258,40 @@ class VideoRenderer:
             extra_inputs.extend(["-i", sfx_path])
             sfx_stream = f"[{current_input_idx}:a]"
             current_input_idx += 1
+
+        # Full-color PNG Emoji overlays (fixes libass inability to render Android COLRv1 emoji font)
+        valid_emoji_events = [
+            ev for ev in (emoji_events or [])
+            if ev.get("png_path") and os.path.exists(ev["png_path"])
+        ][:15]
+
+        if valid_emoji_events:
+            scale_ref = min(w, h)
+            emoji_px = max(48, int(92 * (scale_ref / 1080)))
+            emoji_px -= emoji_px % 2
+            margin_ratios = {"9:16": 0.25, "1:1": 0.14, "16:9": 0.12, "4:5": 0.18}
+            margin_v = int(h * margin_ratios.get(aspect_ratio, 0.25))
+            font_px = int(76 * (scale_ref / 1080))
+            caption_emoji_y = max(20, int(h - margin_v - font_px * 2.35 - emoji_px))
+            hook_emoji_y = max(12, int(h * 0.038))
+
+            for idx, ev in enumerate(valid_emoji_events):
+                extra_inputs.extend(["-i", ev["png_path"]])
+                in_idx = current_input_idx
+                current_input_idx += 1
+                scaled_tag = f"[em_s_{idx}]"
+                out_tag = "[v_out]" if idx == len(valid_emoji_events) - 1 else f"[v_em_{idx}]"
+                y_pos = hook_emoji_y if ev.get("zone") == "hook" else caption_emoji_y
+                s_t = max(0.0, float(ev.get("start", 0.0)))
+                e_t = max(s_t + 0.1, float(ev.get("end", s_t + 0.8)))
+                filters.append(f"[{in_idx}:v]scale={emoji_px}:{emoji_px}:flags=lanczos{scaled_tag}")
+                filters.append(
+                    f"{last_v_stream}{scaled_tag}overlay=x=(W-w)/2:y={y_pos}:enable='between(t,{s_t:.2f},{e_t:.2f})'{out_tag}"
+                )
+                last_v_stream = out_tag
+        else:
+            filters.append(f"{last_v_stream}null[v_out]")
+            last_v_stream = "[v_out]"
 
         if voice_stream:
             if has_override_audio:

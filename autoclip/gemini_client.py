@@ -8,6 +8,7 @@ import time
 import wave
 import struct
 import requests
+from .telemetry import TelemetryStore
 
 # Patch urllib3 to prioritize IPv4 on Android/Termux to avoid IPv6 hanging
 try:
@@ -16,11 +17,41 @@ try:
 except Exception:
     pass
 
+
+def _parse_timestamp_seconds(val, default: float = 0.0) -> float:
+    """Parses float seconds or MM:SS / HH:MM:SS timestamps returned by AI models."""
+    if val is None:
+        return default
+    if isinstance(val, (int, float)):
+        return float(val)
+    s = str(val).strip()
+    if ":" in s:
+        parts = s.split(":")
+        try:
+            if len(parts) == 2:
+                return float(parts[0]) * 60.0 + float(parts[1])
+            elif len(parts) == 3:
+                return float(parts[0]) * 3600.0 + float(parts[1]) * 60.0 + float(parts[2])
+        except ValueError:
+            pass
+    try:
+        return float(re.sub(r"[^0-9.\-]", "", s))
+    except ValueError:
+        return default
+
+
 class GeminiClipperClient:
-    def __init__(self, api_key: str = None):
+    def __init__(self, api_key: str = None, video_context: str = ""):
         self.api_key = api_key or os.environ.get("GEMINI_API_KEY", "")
-        # gemini-3.1-flash-lite is the fastest, next-gen model
+        self.video_context = video_context
+        # Primary model with automatic fallback to active Gemini 3.5/3.8 models when 3.1 hits 503
         self.model = "gemini-3.1-flash-lite"
+        self.fallback_models = [
+            "gemini-3.5-flash-lite",
+            "gemini-3.5-flash",
+            "gemini-3.8-flash",
+            "gemini-flash-lite-latest",
+        ]
 
     def extract_audio(self, video_path: str, output_audio_path: str = None, video_duration: float = 60.0) -> str:
         if not output_audio_path:
@@ -62,21 +93,41 @@ class GeminiClipperClient:
         calculates virality/hook scores, and generates social captions.
         """
         if not self.api_key or self.api_key.startswith("http"):
-            return self._generate_fallback_clips(video_duration or 60.0, clip_count=clip_count, caption_language=caption_language)
+            TelemetryStore.record_error(
+                stage="AI Viral Detection",
+                message="Missing or invalid Gemini API key; generated fallback clips instead.",
+                video_name=self.video_context,
+            )
+            fb = self._generate_fallback_clips(video_duration or 60.0, clip_count=clip_count, caption_language=caption_language)
+            fb["used_fallback"] = True
+            fb["fallback_reason"] = "Missing or invalid Gemini API key"
+            return fb
 
         try:
-            return self._call_gemini_api(audio_path, video_duration, length_pref, clip_count, caption_language)
+            res = self._call_gemini_api(audio_path, video_duration, length_pref, clip_count, caption_language)
+            res["used_fallback"] = False
+            return res
         except Exception as e:
             print(f"[Money Clip Warning] Gemini API call error: {e}. Using intelligent fallback.")
-            return self._generate_fallback_clips(video_duration or 60.0, clip_count=clip_count, caption_language=caption_language)
+            TelemetryStore.record_error(
+                stage="AI Viral Detection",
+                message=str(e),
+                video_name=self.video_context,
+                model=self.model,
+                error_type=type(e).__name__,
+            )
+            fb = self._generate_fallback_clips(video_duration or 60.0, clip_count=clip_count, caption_language=caption_language)
+            fb["used_fallback"] = True
+            fb["fallback_reason"] = str(e)
+            return fb
 
     def _call_gemini_api(self, audio_path: str, video_duration: float, length_pref: str, clip_count: str, caption_language: str) -> dict:
-        # Cap macro preview to first 360 seconds (6 minutes) to avoid timeout on huge video files
+        # Support up to 20 minutes (1200s) of compact audio so viral moments later in long videos are found
         audio_to_send = audio_path
         temp_macro_path = None
-        if video_duration and video_duration > 360.0:
+        if video_duration and video_duration > 1200.0:
             temp_macro_path = f"{audio_path}_macro_preview.mp3"
-            cmd = ["ffmpeg", "-y", "-t", "360", "-i", audio_path, "-c", "copy", temp_macro_path]
+            cmd = ["ffmpeg", "-y", "-t", "1200", "-i", audio_path, "-ar", "16000", "-ac", "1", "-b:a", "24k", temp_macro_path]
             res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             if res.returncode == 0 and os.path.exists(temp_macro_path):
                 audio_to_send = temp_macro_path
@@ -118,29 +169,25 @@ LANGUAGE & SCRIPT MANDATE:
 - Use original native language.
 """
 
+        dur_label = f"{video_duration:.1f}s" if video_duration else "this audio"
         prompt = f"""
 You are the world-class AI clipping director behind Opus Clip, Submagic, and CapCut.
-Analyze this audio track to identify VIRAL, HIGH-RETENTION GOLD:
+Analyze this {dur_label} audio track to identify the BEST VIRAL, HIGH-RETENTION MOMENTS:
 
 1. {lang_instruction.strip()}
 
-2. ELITE VIRAL SELECTION & HOOK CRITERIA (MAX RETENTION):
-   - Identify the {count_str} highest performing, self-contained highlight clips for YouTube Shorts, TikTok, and Instagram Reels.
+2. ELITE VIRAL SELECTION & HOOK CRITERIA:
+   - You MUST ALWAYS return {count_str} best self-contained highlight clips ranked from highest viral potential to lowest. NEVER return an empty "clips" list, even for calm, educational, podcast, or gameplay audio.
    - {length_instructions}
    - IN MEDIAS RES (START IN THE ACTION):
-     * NEVER start on introductory filler (e.g., "Hey guys", "So today", "In this video", "Welcome back", "Like and subscribe").
-     * Cut directly into the explosive claim, high-energy phrase, or surprising revelation at 0.0s.
+     * Avoid starting on generic greetings ("Hey guys", "Welcome back") when stronger mid-topic hooks exist.
+     * Cut directly into an intriguing claim, question, surprising fact, or high-energy phrase.
    - THE OPEN CURIOSITY LOOP:
-     * The opening 3 seconds MUST pose an unresolved tension, shocking mystery, or high-stakes challenge.
-     * The resolution or punchline MUST resolve in the final 3-5 seconds of the clip to guarantee a 95%+ completion rate.
-   - SEAMLESS ENDLESS REPLAY LOOP:
-     * When selecting boundaries, pick an ending that seamlessly loops back into the opening hook, multiplying replay metrics.
-   - HOOK PURITY & STOP-RATE:
-     * Only select segments with an organic hook_score >= 88.
+     * Open with tension, curiosity, or a bold statement that resolves by the end of the clip.
    - CLEAN FRAME-PERFECT BOUNDARIES:
-     * `start_time` MUST be the precise natural start of an energetic sentence or thought. NEVER start mid-word.
-     * `end_time` MUST be the crisp, natural conclusion of a punchline. NEVER cut off mid-sentence.
-   - 3-ACT STORY ARC: Hook (0-3s) -> Rising Value & Retention (3-18s) -> Punchline & Payoff (End).
+     * `start_time` and `end_time` MUST be numeric floats in seconds within 0.0 and {video_duration or 600.0:.1f}.
+     * NEVER start mid-word or cut off mid-sentence.
+   - 3-ACT STORY ARC: Hook (0-3s) -> Value / Tension -> Punchline / Payoff (End).
 
 3. FOR EACH CLIP, OUTPUT:
    - title: High CTR, click-worthy title (max 7 words).
@@ -154,14 +201,14 @@ Analyze this audio track to identify VIRAL, HIGH-RETENTION GOLD:
      * "⚡ Value Bomb & Hack"
    - start_time: Clip start time in seconds (float).
    - end_time: Clip end time in seconds (float).
-   - virality_score: Overall virality score (80 to 99).
-   - hook_score: Hook stop-rate score (85 to 99).
-   - flow_score: Story momentum score (80 to 99).
-   - engagement_score: Comment & share trigger score (80 to 99).
+   - virality_score: Overall virality score (75 to 99).
+   - hook_score: Hook stop-rate score (75 to 99).
+   - flow_score: Story momentum score (75 to 99).
+   - engagement_score: Comment & share trigger score (75 to 99).
    - curiosity_gap: Rating string (e.g. "9.8/10", "9.5/10").
    - drop_off_risk: "Very Low", "Low", or "Moderate".
    - reason: Detailed psychological retention explanation (why viewers won't swipe away).
-   - viral_action_tip: Practical YouTube Shorts/TikTok algorithm growth tip (e.g. what comment to pin, loop trick, or music suggestion).
+   - viral_action_tip: Practical YouTube Shorts/TikTok algorithm growth tip.
    - social_copy: Platform tailored captions:
      - youtube: Title with 3-4 trending hashtags.
      - tiktok: Punchy 1-sentence caption + 5 viral hashtags.
@@ -219,31 +266,64 @@ Return ONLY raw JSON with no markdown backticks.
         }
 
         response = None
-        models_to_try = [self.model, "gemini-3.1-flash-lite-preview", "gemini-flash-lite-latest", "gemini-2.5-flash"]
+        models_to_try = [self.model] + [m for m in self.fallback_models if m != self.model]
         last_error = ""
 
-        import time
-        for attempt in range(2):
-            for model in models_to_try:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={self.api_key}"
-                try:
-                    response = requests.post(url, json=payload, timeout=(15, 120))
-                    if response.status_code == 200:
-                        break
-                    else:
-                        last_error = f"{response.status_code}: {response.text}"
-                except Exception as e:
-                    last_error = str(e)
-            if response and response.status_code == 200:
-                break
-            if attempt == 0:
-                time.sleep(2)
+        for model in models_to_try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={self.api_key}"
+            t0 = time.time()
+            try:
+                resp = requests.post(url, json=payload, timeout=(15, 90))
+                latency_ms = int((time.time() - t0) * 1000)
+                if resp.status_code == 200:
+                    res_data = resp.json()
+                    usage = res_data.get("usageMetadata", {})
+                    TelemetryStore.record_api_call(
+                        stage="viral_analysis",
+                        model=model,
+                        status="success",
+                        http_status=200,
+                        duration_ms=latency_ms,
+                        prompt_tokens=usage.get("promptTokenCount", 0),
+                        candidates_tokens=usage.get("candidatesTokenCount", 0),
+                        total_tokens=usage.get("totalTokenCount", 0),
+                        cached_tokens=usage.get("cachedContentTokenCount", 0),
+                        video_context=self.video_context,
+                    )
+                    response = resp
+                    break
+                else:
+                    err_txt = resp.text[:300]
+                    last_error = f"{resp.status_code}: {err_txt}"
+                    TelemetryStore.record_api_call(
+                        stage="viral_analysis",
+                        model=model,
+                        status="error",
+                        http_status=resp.status_code,
+                        duration_ms=latency_ms,
+                        video_context=self.video_context,
+                        error_message=last_error,
+                    )
+            except Exception as e:
+                latency_ms = int((time.time() - t0) * 1000)
+                last_error = str(e)
+                TelemetryStore.record_api_call(
+                    stage="viral_analysis",
+                    model=model,
+                    status="error",
+                    http_status=0,
+                    duration_ms=latency_ms,
+                    video_context=self.video_context,
+                    error_message=last_error,
+                )
 
         if not response or response.status_code != 200:
             raise RuntimeError(f"Gemini API Error: {last_error}")
 
         res_data = response.json()
         candidates = res_data.get("candidates", [])
+        if not candidates:
+            raise RuntimeError("Gemini returned no candidates for audio viral analysis.")
         text_out = candidates[0]["content"]["parts"][0]["text"].strip()
         if text_out.startswith("```json"):
             text_out = text_out[7:]
@@ -252,13 +332,31 @@ Return ONLY raw JSON with no markdown backticks.
         if text_out.endswith("```"):
             text_out = text_out[:-3]
         text_out = text_out.strip()
+
+        parsed = None
         try:
-            return json.loads(text_out)
+            parsed = json.loads(text_out)
         except Exception:
             json_match = re.search(r'(\{[\s\S]*\})', text_out)
             if json_match:
-                return json.loads(json_match.group(1))
-            raise
+                parsed = json.loads(json_match.group(1))
+            else:
+                arr_match = re.search(r'(\[[\s\S]*\])', text_out)
+                if arr_match:
+                    parsed = {"full_summary": "Viral highlights extracted.", "clips": json.loads(arr_match.group(1))}
+
+        if isinstance(parsed, list):
+            parsed = {"full_summary": "Viral highlights extracted.", "clips": parsed}
+        if not isinstance(parsed, dict) or not parsed.get("clips"):
+            raise RuntimeError("Gemini returned empty clips list for this audio.")
+
+        # Normalize timestamps on every clip
+        for idx, c in enumerate(parsed["clips"]):
+            c.setdefault("id", idx + 1)
+            c["start_time"] = _parse_timestamp_seconds(c.get("start_time"), 0.0)
+            c["end_time"] = _parse_timestamp_seconds(c.get("end_time"), c["start_time"] + 25.0)
+
+        return parsed
 
     def transcribe_clip_audio(
         self,
@@ -313,16 +411,17 @@ Listen to this {duration:.1f}-second audio clip very carefully.
 Transcribe every word spoken in this audio in sequential order.
 {lang_rule}
 
-CRITICAL TIMING ACCURACY INSTRUCTIONS:
+CRITICAL TIMING & VIRAL EMOJI INSTRUCTIONS:
 - For each word, output the EXACT time in seconds (float with 2-3 decimals) when the first phonetic sound/consonant begins in this audio.
 - Do NOT delay the start to the middle or end of the word.
 - Every word's `start` and `end` MUST precisely track the real vocal sound.
 - Include opening filler sounds/words if spoken (e.g. 'haan', 'bhai', 'arre') so subtitles never lead ahead of the voice.
+- For high-impact / emotional / action words (approx 10-20% of words), optionally include an `"emoji"` key with a single expressive emoji (e.g. "🔥", "💰", "🤯", "🚨", "🎮", "💻"). Leave `"emoji": ""` for normal filler words.
 
 Output strictly valid JSON:
 {{
   "words": [
-    {{"word": "word", "start": 0.25, "end": 0.55}}
+    {{"word": "word", "start": 0.25, "end": 0.55, "emoji": ""}}
   ]
 }}
 Return ONLY valid raw JSON with no markdown formatting.
@@ -349,49 +448,92 @@ Return ONLY valid raw JSON with no markdown formatting.
                 }
             }
 
-            models_to_try = [self.model, "gemini-3.1-flash-lite-preview", "gemini-flash-lite-latest", "gemini-2.5-flash"]
-            for attempt in range(2):
-                for model in models_to_try:
-                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={self.api_key}"
-                    try:
-                        r = requests.post(url, json=payload, timeout=(10, 25))
-                        if r.status_code == 200:
-                            txt = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
-                            if txt.startswith("```json"):
-                                txt = txt[7:]
-                            if txt.startswith("```"):
-                                txt = txt[3:]
-                            if txt.endswith("```"):
-                                txt = txt[:-3]
-                            txt = txt.strip()
-                            
-                            raw_words = []
-                            try:
-                                parsed = json.loads(txt)
-                                raw_words = parsed.get("words", [])
-                            except Exception:
-                                # Resilient regex extraction recovering word items even if quotes are unescaped or JSON was truncated
-                                pattern = r'\{\s*["\']word["\']\s*:\s*["\'](.*?)["\']\s*,\s*["\']start["\']\s*:\s*([0-9.]+)\s*,\s*["\']end["\']\s*:\s*([0-9.]+)'
-                                matches = re.findall(pattern, txt)
-                                if matches:
-                                    raw_words = [{"word": m[0], "start": float(m[1]), "end": float(m[2])} for m in matches]
-                                else:
-                                    json_match = re.search(r'(\{[\s\S]*\})', txt)
-                                    if json_match:
-                                        try:
-                                            parsed = json.loads(json_match.group(1))
-                                            raw_words = parsed.get("words", [])
-                                        except Exception:
-                                            pass
+            models_to_try = [self.model] + [m for m in self.fallback_models if m != self.model]
+            last_err = ""
+            for model in models_to_try:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={self.api_key}"
+                t0 = time.time()
+                try:
+                    r = requests.post(url, json=payload, timeout=(10, 35))
+                    latency_ms = int((time.time() - t0) * 1000)
+                    if r.status_code == 200:
+                        res_json = r.json()
+                        usage = res_json.get("usageMetadata", {})
+                        TelemetryStore.record_api_call(
+                            stage="word_transcription",
+                            model=model,
+                            status="success",
+                            http_status=200,
+                            duration_ms=latency_ms,
+                            prompt_tokens=usage.get("promptTokenCount", 0),
+                            candidates_tokens=usage.get("candidatesTokenCount", 0),
+                            total_tokens=usage.get("totalTokenCount", 0),
+                            cached_tokens=usage.get("cachedContentTokenCount", 0),
+                            video_context=self.video_context,
+                        )
+                        txt = res_json["candidates"][0]["content"]["parts"][0]["text"].strip()
+                        if txt.startswith("```json"):
+                            txt = txt[7:]
+                        if txt.startswith("```"):
+                            txt = txt[3:]
+                        if txt.endswith("```"):
+                            txt = txt[:-3]
+                        txt = txt.strip()
+                        
+                        raw_words = []
+                        try:
+                            parsed = json.loads(txt)
+                            raw_words = parsed.get("words", [])
+                        except Exception:
+                            # Resilient regex extraction recovering word items even if quotes are unescaped or JSON was truncated
+                            pattern = r'\{\s*["\']word["\']\s*:\s*["\'](.*?)["\']\s*,\s*["\']start["\']\s*:\s*([0-9.]+)\s*,\s*["\']end["\']\s*:\s*([0-9.]+)'
+                            matches = re.findall(pattern, txt)
+                            if matches:
+                                raw_words = [{"word": m[0], "start": float(m[1]), "end": float(m[2])} for m in matches]
+                            else:
+                                json_match = re.search(r'(\{[\s\S]*\})', txt)
+                                if json_match:
+                                    try:
+                                        parsed = json.loads(json_match.group(1))
+                                        raw_words = parsed.get("words", [])
+                                    except Exception:
+                                        pass
 
-                            if raw_words:
-                                return self._sanitize_words(raw_words, duration)
-                    except Exception as e:
-                        print(f"[Money Clip Warning] Snippet transcription error with {model}: {e}")
-                        continue
-                if attempt == 0:
-                    time.sleep(1.5)
+                        if raw_words:
+                            return self._sanitize_words(raw_words, duration)
+                    else:
+                        last_err = f"{r.status_code}: {r.text[:250]}"
+                        TelemetryStore.record_api_call(
+                            stage="word_transcription",
+                            model=model,
+                            status="error",
+                            http_status=r.status_code,
+                            duration_ms=latency_ms,
+                            video_context=self.video_context,
+                            error_message=last_err,
+                        )
+                except Exception as e:
+                    latency_ms = int((time.time() - t0) * 1000)
+                    last_err = str(e)
+                    print(f"[Money Clip Warning] Snippet transcription error with {model}: {e}")
+                    TelemetryStore.record_api_call(
+                        stage="word_transcription",
+                        model=model,
+                        status="error",
+                        http_status=0,
+                        duration_ms=latency_ms,
+                        video_context=self.video_context,
+                        error_message=last_err,
+                    )
+                    continue
 
+            if last_err:
+                TelemetryStore.record_error(
+                    stage="Audio Transcription",
+                    message=f"All models failed to transcribe clip audio: {last_err}",
+                    video_name=self.video_context,
+                    model=self.model,
+                )
             return []
         finally:
             if os.path.exists(snippet_path):
@@ -447,7 +589,12 @@ Return ONLY valid raw JSON with no markdown formatting.
                 e = float(w.get("end", 0.0))
             except (ValueError, TypeError):
                 e = None
-            cleaned.append({"word": word_str, "start": s, "end": e})
+            cleaned.append({
+                "word": word_str,
+                "start": s,
+                "end": e,
+                "emoji": str(w.get("emoji", "") or "").strip(),
+            })
 
         if not cleaned:
             return []

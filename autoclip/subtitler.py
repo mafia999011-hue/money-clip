@@ -1,29 +1,44 @@
 import os
 import re
+from .emoji_assets import strip_emojis, extract_first_emoji, get_emoji_png
 
 EMOJI_KEYWORDS = {
-    # English Keywords
-    "MONEY": "💰", "CASH": "💵", "RICH": "🤑", "PROFIT": "📈", "DOLLAR": "💵", "BILLION": "💎", "MILLION": "💎",
-    "FIRE": "🔥", "LIT": "🔥", "HOT": "🔥", "BURN": "🔥",
+    # Finance / Wealth / Crypto
+    "MONEY": "💰", "CASH": "💵", "RICH": "🤑", "PROFIT": "📈", "DOLLAR": "💵", "DOLLARS": "💵",
+    "BILLION": "💎", "BILLIONAIRE": "🤑", "MILLION": "💎", "MILLIONS": "💎", "CRYPTO": "🪙",
+    "BITCOIN": "🪙", "HEIST": "💸", "STOLE": "💸", "STEAL": "💸", "BANK": "🏦", "PAY": "💵",
+    # Fire / Action / Impact
+    "FIRE": "🔥", "LIT": "🔥", "HOT": "🔥", "BURN": "🔥", "EXPLODE": "💥", "BOOM": "💥", "VIRAL": "🔥",
     "ROCKET": "🚀", "GROWTH": "🚀", "SUCCESS": "🏆", "WIN": "🏆", "WINNER": "🏆", "BEST": "🥇", "TOP": "🔝",
-    "SECRET": "🤫", "HACK": "⚡", "TRICK": "🎯", "CHALLENGE": "🎯", "GOAL": "🎯",
-    "MIND": "🧠", "BRAIN": "🧠", "THINK": "💡", "IDEA": "💡",
-    "CRAZY": "🤯", "INSANE": "🤯", "SHOCKING": "😱", "WOW": "😲", "UNBELIEVABLE": "🤯",
+    # Mystery / Secrets / Hacking
+    "SECRET": "🤫", "HIDDEN": "🤫", "HACK": "⚡", "HACKER": "💻", "HACKERS": "💻", "HACKED": "💻",
+    "TRICK": "🎯", "CHALLENGE": "🎯", "GOAL": "🎯", "LOCK": "🔒", "BROKE": "🔓", "CRACK": "🔓",
+    "POLICE": "🚨", "CRIME": "🚨", "ARREST": "🚨", "PRISON": "⛓️", "JAIL": "⛓️", "DRUGS": "⚠️", "WEAPONS": "🔫",
+    # Mind / Ideas / Shock
+    "MIND": "🧠", "BRAIN": "🧠", "THINK": "💡", "IDEA": "💡", "KNOW": "💡", "TRUTH": "💯",
+    "CRAZY": "🤯", "INSANE": "🤯", "SHOCKING": "😱", "SCARY": "😱", "WOW": "😲", "UNBELIEVABLE": "🤯",
+    "NEVER": "🚫", "ALWAYS": "💯", "MASSIVE": "🤯", "BIGGEST": "🔥", "HUGE": "🔥",
+    # Time / Speed
     "TIME": "⏳", "CLOCK": "⏰", "WAIT": "⏱️", "NOW": "⚡", "FAST": "⚡", "SPEED": "🏎️",
-    "LOVE": "❤️", "HEART": "❤️", "PASSION": "❤️", "CARE": "❤️",
-    "WARNING": "⚠️", "DANGER": "🚨", "MISTAKE": "❌", "STOP": "🛑", "WRONG": "❌", "ALERT": "🚨",
+    # Emotion / Social
+    "LOVE": "❤️", "HEART": "❤️", "PASSION": "❤️", "CARE": "❤️", "LAUGH": "😂", "CRY": "😭",
+    # Warnings / Danger
+    "WARNING": "⚠️", "DANGER": "🚨", "MISTAKE": "❌", "STOP": "🛑", "WRONG": "❌", "ALERT": "🚨", "FAIL": "❌",
     "QUESTION": "❓", "WHY": "❓", "HOW": "❓", "WHAT": "❓",
+    # Strength / Gaming / Tech / World
     "STRONG": "💪", "POWER": "⚡", "ENERGY": "⚡", "BEAST": "🦁",
-    "KILLER": "💀", "DEAD": "💀", "GAME": "🎮", "GAMING": "🎮", "CONTROLLER": "🎮",
-    "PHONE": "📱", "MOBILE": "📱", "COMPUTER": "💻", "PC": "💻", "CAMERA": "📸", "MIC": "🎙️",
+    "KILL": "💀", "KILLER": "💀", "DEAD": "💀", "DEATH": "💀",
+    "GAME": "🎮", "GAMES": "🎮", "GAMING": "🎮", "GAMER": "🎮", "CONTROLLER": "🎮", "PLAY": "🎮",
+    "PHONE": "📱", "MOBILE": "📱", "COMPUTER": "💻", "PC": "💻", "SOFTWARE": "💻", "CODE": "💻",
+    "CAMERA": "📸", "MIC": "🎙️", "VIDEO": "🎬", "WORLD": "🌍", "EARTH": "🌍", "COUNTRY": "🌍",
     "FREE": "🎁", "GIFT": "🎁", "LUCK": "🍀", "CAR": "🚗",
 
     # Hinglish & Hindi Keywords
     "PAISA": "💰", "PAISE": "💰", "AMEER": "🤑", "DAULAT": "💵", "LAKH": "💰", "CRORE": "💰",
     "AAG": "🔥", "DHAMAKA": "💥", "BOMB": "💣", "KHATARNAK": "⚡",
     "JEET": "🏆", "JEETA": "🏆", "KAMIYAB": "🚀", "NUMBER1": "🥇", "BAAP": "👑", "KING": "👑", "RAJA": "👑",
-    "RAAZ": "🤫", "SECRET": "🤫", "CHHUPA": "🤫", "CHORI": "🕵️",
-    "DIMAG": "🧠", "SOCH": "💡", "IDEA": "💡", "SAMJH": "💡",
+    "RAAZ": "🤫", "CHHUPA": "🤫", "CHORI": "🕵️",
+    "DIMAG": "🧠", "SOCH": "💡", "SAMJH": "💡",
     "PAGAL": "🤯", "GAJAB": "🤯", "BAWAL": "💥", "SHANDAR": "✨", "JADU": "🪄",
     "WAQT": "⏳", "SAMAY": "⏰", "ROKO": "🛑", "JALDI": "⚡", "TURANT": "⚡",
     "DIL": "❤️", "PYAR": "❤️", "JAAN": "❤️", "DOST": "🤝", "YAAR": "🤝",
@@ -32,6 +47,20 @@ EMOJI_KEYWORDS = {
     "KYU": "❓", "KYA": "❓", "KAISE": "❓", "KAB": "❓", "KAUN": "❓",
     "TAQAT": "💪", "DUM": "💪", "MAZA": "🥳", "HASI": "😂", "ROYA": "😭"
 }
+
+def match_emoji_for_word(clean_word: str) -> str:
+    if not clean_word:
+        return ""
+    if clean_word in EMOJI_KEYWORDS:
+        return EMOJI_KEYWORDS[clean_word]
+    # Simple plural/suffix normalization
+    if clean_word.endswith("S") and clean_word[:-1] in EMOJI_KEYWORDS:
+        return EMOJI_KEYWORDS[clean_word[:-1]]
+    if clean_word.endswith("ED") and clean_word[:-2] in EMOJI_KEYWORDS:
+        return EMOJI_KEYWORDS[clean_word[:-2]]
+    if clean_word.endswith("ING") and clean_word[:-3] in EMOJI_KEYWORDS:
+        return EMOJI_KEYWORDS[clean_word[:-3]]
+    return ""
 
 STYLE_PRESETS = {
     "hormozi": {
@@ -181,18 +210,21 @@ class SubtitleGenerator:
 
             w_start = raw_s - clip_start
             w_end = raw_e - clip_start
-            raw_word = str(w.get("word", "")).strip().upper()
+            raw_word = strip_emojis(str(w.get("word", ""))).strip().upper()
             if not raw_word:
                 continue
 
             clean_word = re.sub(r'[^A-Z0-9]', '', raw_word)
-            emoji_tag = ""
-            if enable_emojis and clean_word in EMOJI_KEYWORDS:
-                emoji_tag = f" {EMOJI_KEYWORDS[clean_word]}"
+            word_emoji = ""
+            if enable_emojis:
+                ai_emoji = extract_first_emoji(str(w.get("emoji", "")))
+                word_emoji = ai_emoji or match_emoji_for_word(clean_word)
 
             if w_end >= 0 and w_start <= (clip_end - clip_start):
                 valid_words.append({
-                    "word": raw_word + emoji_tag,
+                    "word": raw_word,
+                    "clean_word": clean_word,
+                    "emoji": word_emoji,
                     "start": max(0.0, w_start),
                     "end": min(clip_end - clip_start, max(0.05, w_end))
                 })
@@ -220,14 +252,30 @@ class SubtitleGenerator:
             "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
         ]
 
+        emoji_events = []
+
         # Top Hook Banner: displays for the opening 4.5 seconds with explosive scale-pop entrance
         if show_hook_header and hook_headline:
-            clean_headline = hook_headline.strip().upper()
+            hook_emoji = extract_first_emoji(hook_headline) or "🔥"
+            clean_headline = strip_emojis(hook_headline).upper() or hook_headline.strip().upper()
             hook_duration = min(4.5, max(1.5, clip_end - clip_start))
             end_time_str = cls.format_ass_time(hook_duration)
             ass_content.append(
-                f"Dialogue: 1,0:00:00.00,{end_time_str},HookHeader,,0,0,0,,{{\\fad(60,300)\\fscx135\\fscy135\\t(0,220,\\fscx100\\fscy100)\\b1}}🔥 {clean_headline} 🔥"
+                f"Dialogue: 1,0:00:00.00,{end_time_str},HookHeader,,0,0,0,,{{\\fad(60,300)\\fscx135\\fscy135\\t(0,220,\\fscx100\\fscy100)\\b1}}{clean_headline}"
             )
+            if enable_emojis and hook_emoji:
+                png_path = get_emoji_png(hook_emoji)
+                if png_path:
+                    emoji_events.append({
+                        "emoji": hook_emoji,
+                        "png_path": png_path,
+                        "start": 0.0,
+                        "end": round(hook_duration, 2),
+                        "zone": "hook",
+                    })
+
+        last_caption_emoji_end = -1.0
+        caption_emoji_count = 0
 
         for c_idx, chunk in enumerate(chunks):
             next_chunk_start = chunks[c_idx + 1][0]["start"] if c_idx + 1 < len(chunks) else clip_end - clip_start
@@ -247,12 +295,28 @@ class SubtitleGenerator:
                 if w_end <= w_start:
                     w_end = w_start + 0.3
 
+                # Register timed full-color floating emoji popup above active caption
+                if enable_emojis and target_word.get("emoji") and caption_emoji_count < 14:
+                    if w_start >= last_caption_emoji_end + 0.05:
+                        pop_end = min(clip_end - clip_start, max(w_start + 0.65, w_end))
+                        png_path = get_emoji_png(target_word["emoji"])
+                        if png_path:
+                            emoji_events.append({
+                                "emoji": target_word["emoji"],
+                                "png_path": png_path,
+                                "start": round(w_start, 2),
+                                "end": round(pop_end, 2),
+                                "zone": "caption",
+                            })
+                            last_caption_emoji_end = pop_end
+                            caption_emoji_count += 1
+
                 line_parts = []
                 for idx, item in enumerate(chunk):
                     if idx == active_idx:
                         # Enhanced dynamic scale-pop (130% for viral power words, 122% standard)
-                        clean_w = re.sub(r'[^A-Z0-9]', '', str(item["word"]).upper())
-                        is_power = clean_w in EMOJI_KEYWORDS or clean_w in {"NEVER", "ALWAYS", "SECRET", "MISTAKE", "CRAZY", "STOP", "INSANE", "WAIT", "SHOCKING", "DANGER", "MONEY"}
+                        clean_w = item.get("clean_word", "")
+                        is_power = bool(item.get("emoji")) or clean_w in EMOJI_KEYWORDS or clean_w in {"NEVER", "ALWAYS", "SECRET", "MISTAKE", "CRAZY", "STOP", "INSANE", "WAIT", "SHOCKING", "DANGER", "MONEY"}
                         scale = "130" if is_power else "122"
                         line_parts.append(
                             rf"{{\fscx{scale}\fscy{scale}\c{highlight_color}\b1}}" +
@@ -270,8 +334,21 @@ class SubtitleGenerator:
                     f"Dialogue: 0,{start_str},{end_str},Default,,0,0,0,,{text_str}"
                 )
 
+        # Guarantee at least 2 caption emoji pops if enabled and no keywords matched in a short clip
+        if enable_emojis and caption_emoji_count == 0 and valid_words:
+            mid_word = valid_words[min(len(valid_words) - 1, len(valid_words) // 2)]
+            png_path = get_emoji_png("🤯")
+            if png_path:
+                emoji_events.append({
+                    "emoji": "🤯",
+                    "png_path": png_path,
+                    "start": round(mid_word["start"], 2),
+                    "end": round(min(clip_end - clip_start, mid_word["start"] + 1.2), 2),
+                    "zone": "caption",
+                })
+
         os.makedirs(os.path.dirname(os.path.abspath(output_ass_path)), exist_ok=True)
         with open(output_ass_path, "w", encoding="utf-8") as f:
             f.write("\n".join(ass_content))
 
-        return output_ass_path
+        return output_ass_path, emoji_events
