@@ -257,7 +257,11 @@ def process():
     if not video_id:
         return jsonify({"error": "Missing video_id"}), 400
 
-    video_path = os.path.join(app.config["UPLOAD_FOLDER"], video_id)
+    safe_video_id = sanitize_filename_in_dir(video_id, app.config["UPLOAD_FOLDER"], ALLOWED_VIDEO_EXTS)
+    if not safe_video_id:
+        return jsonify({"error": "Invalid video_id filename"}), 400
+
+    video_path = os.path.join(app.config["UPLOAD_FOLDER"], safe_video_id)
     if not os.path.exists(video_path):
         return jsonify({"error": "Video file not found"}), 404
 
@@ -417,10 +421,10 @@ def studio_get_thumbnails(source_type, filename):
     base_dir = app.config["UPLOAD_FOLDER"] if source_type == "upload" else app.config["OUTPUT_FOLDER"]
     safe_name = sanitize_filename_in_dir(filename, base_dir, ALLOWED_VIDEO_EXTS)
     if not safe_name:
-        return jsonify({"thumbnails": []})
+        return jsonify({"error": "Invalid video filename", "thumbnails": []}), 400
     fp = os.path.join(base_dir, safe_name)
     if not os.path.exists(fp):
-        return jsonify({"thumbnails": []})
+        return jsonify({"error": "Video file not found", "thumbnails": []}), 404
     info = VideoReframer.get_video_info(fp)
     thumbs = VideoRenderer.extract_timeline_thumbnails(
         fp, info.get("duration", 20.0), app.config["THUMB_FOLDER"], count=10
@@ -431,8 +435,12 @@ def studio_get_thumbnails(source_type, filename):
 def studio_open_project():
     data = request.json or {}
     project_id = sanitize_id(data.get("project_id", ""))
-    clip_file = sanitize_filename_in_dir(data.get("clip_file", ""), app.config["OUTPUT_FOLDER"], ALLOWED_VIDEO_EXTS)
-    upload_file = sanitize_filename_in_dir(data.get("upload_file", ""), app.config["UPLOAD_FOLDER"], ALLOWED_VIDEO_EXTS)
+    raw_clip = str(data.get("clip_file") or "")
+    raw_upload = str(data.get("upload_file") or "")
+    clip_file = sanitize_filename_in_dir(raw_clip, app.config["OUTPUT_FOLDER"], ALLOWED_VIDEO_EXTS)
+    upload_file = sanitize_filename_in_dir(raw_upload, app.config["UPLOAD_FOLDER"], ALLOWED_VIDEO_EXTS)
+    if (raw_clip and not clip_file) or (raw_upload and not upload_file):
+        return jsonify({"error": "Invalid filename or unsupported file type"}), 400
 
     if project_id:
         proj = StudioProjectStore.get_project(project_id)
@@ -746,10 +754,12 @@ def studio_get_clip(filename):
 @app.route("/api/studio/retranscribe", methods=["POST"])
 def studio_retranscribe():
     data = request.json or {}
-    source_video = os.path.basename(data.get("source_video", ""))
-    clip_file = os.path.basename(data.get("video_file", ""))
+    source_video = sanitize_filename_in_dir(data.get("source_video", ""), app.config["UPLOAD_FOLDER"], ALLOWED_VIDEO_EXTS)
+    clip_file = sanitize_filename_in_dir(data.get("video_file", ""), app.config["OUTPUT_FOLDER"], ALLOWED_VIDEO_EXTS)
     start_time = float(data.get("start_time", 0.0))
     end_time = float(data.get("end_time", start_time + 20.0))
+    if end_time <= start_time or start_time < 0:
+        return jsonify({"error": "Invalid transcription time range"}), 400
     caption_language = data.get("caption_language", "auto")
 
     src_path = os.path.join(app.config["UPLOAD_FOLDER"], source_video) if source_video else ""

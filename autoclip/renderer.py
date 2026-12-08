@@ -549,6 +549,7 @@ class VideoRenderer:
         preset = "ultrafast" if mode == "preview" or qual_key == "low" else "veryfast"
 
         temp_files = []
+        render_succeeded = False
         os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
 
         try:
@@ -778,45 +779,45 @@ class VideoRenderer:
             a_trim_s = max(0.0, float(aud_cfg.get("audio_trim_start", 0.0)))
             a_trim_e = max(a_trim_s + 0.1, min(total_dur, float(aud_cfg.get("audio_trim_end", total_dur))))
 
-            # Original audio pipeline
-            comp_flt = ",acompressor=threshold=-18dB:ratio=3:attack=5:release=50" if eff.get("audio_boost", True) and orig_vol > 0 else ""
+            # Audio processing: replace with valid file OR process original (+ optional BGM)
             fade_flt = ""
             if fade_in > 0.01:
                 fade_flt += f",afade=t=in:ss=0:d={fade_in:.2f}"
             if fade_out > 0.01:
                 fade_flt += f",afade=t=out:st={out_st:.2f}:d={fade_out:.2f}"
 
-            # Apply audio trim window inside timeline if shortened
-            trim_vol_expr = f",volume='if(between(t,{a_trim_s:.2f},{a_trim_e:.2f}),{orig_vol:.2f},0)':eval=frame"
-            filters.append(f"[0:a]aresample=44100{trim_vol_expr}{comp_flt}{fade_flt}[a_orig]")
-            audio_mix_streams = ["[a_orig]"]
+            audio_mix_streams = []
+            rep_fp = os.path.join(uploads_dir, os.path.basename(aud_cfg["replacement_file"])) if (aud_mode == "replace" and aud_cfg.get("replacement_file")) else ""
+            if rep_fp and os.path.exists(rep_fp):
+                sync_off = float(aud_cfg.get("sync_offset", 0.0))
+                if sync_off >= 0:
+                    extra_inputs.extend(["-itsoffset", f"{sync_off:.2f}", "-stream_loop", "-1", "-i", rep_fp])
+                else:
+                    extra_inputs.extend(["-ss", f"{abs(sync_off):.2f}", "-stream_loop", "-1", "-i", rep_fp])
+                filters.append(f"[{in_idx}:a]aresample=44100,atrim=0:{total_dur:.2f},volume={float(aud_cfg.get('original_volume', 1.0)):.2f}{fade_flt}[a_rep]")
+                audio_mix_streams.append("[a_rep]")
+                in_idx += 1
+            else:
+                comp_flt = ",acompressor=threshold=-18dB:ratio=3:attack=5:release=50" if eff.get("audio_boost", True) and orig_vol > 0 else ""
+                trim_vol_expr = f",volume='if(between(t,{a_trim_s:.2f},{a_trim_e:.2f}),{orig_vol:.2f},0)':eval=frame"
+                filters.append(f"[0:a]aresample=44100{trim_vol_expr}{comp_flt}{fade_flt}[a_orig]")
+                audio_mix_streams.append("[a_orig]")
 
-            if aud_mode == "replace" and aud_cfg.get("replacement_file"):
-                rep_fp = os.path.join(uploads_dir, os.path.basename(aud_cfg["replacement_file"]))
-                if os.path.exists(rep_fp):
-                    sync_off = float(aud_cfg.get("sync_offset", 0.0))
-                    if sync_off >= 0:
-                        extra_inputs.extend(["-itsoffset", f"{sync_off:.2f}", "-stream_loop", "-1", "-i", rep_fp])
-                    else:
-                        extra_inputs.extend(["-ss", f"{abs(sync_off):.2f}", "-stream_loop", "-1", "-i", rep_fp])
-                    filters.append(f"[{in_idx}:a]aresample=44100,atrim=0:{total_dur:.2f},volume={float(aud_cfg.get('original_volume', 1.0)):.2f}{fade_flt}[a_rep]")
-                    audio_mix_streams = ["[a_rep]"]
-                    in_idx += 1
-            elif aud_mode == "mix_bgm" and aud_cfg.get("bgm_file"):
-                bgm_name = os.path.basename(aud_cfg["bgm_file"])
-                bgm_fp = os.path.join(music_dir, bgm_name)
-                if not os.path.exists(bgm_fp):
-                    bgm_fp = os.path.join(uploads_dir, bgm_name)
-                if os.path.exists(bgm_fp):
-                    sync_off = float(aud_cfg.get("sync_offset", 0.0))
-                    if sync_off >= 0:
-                        extra_inputs.extend(["-itsoffset", f"{sync_off:.2f}", "-stream_loop", "-1", "-i", bgm_fp])
-                    else:
-                        extra_inputs.extend(["-ss", f"{abs(sync_off):.2f}", "-stream_loop", "-1", "-i", bgm_fp])
-                    bgm_vol = float(aud_cfg.get("bgm_volume", 0.25))
-                    filters.append(f"[{in_idx}:a]aresample=44100,atrim=0:{total_dur:.2f},volume={bgm_vol:.2f}{fade_flt}[a_bgm]")
-                    audio_mix_streams.append("[a_bgm]")
-                    in_idx += 1
+                if aud_mode == "mix_bgm" and aud_cfg.get("bgm_file"):
+                    bgm_name = os.path.basename(aud_cfg["bgm_file"])
+                    bgm_fp = os.path.join(music_dir, bgm_name)
+                    if not os.path.exists(bgm_fp):
+                        bgm_fp = os.path.join(uploads_dir, bgm_name)
+                    if os.path.exists(bgm_fp):
+                        sync_off = float(aud_cfg.get("sync_offset", 0.0))
+                        if sync_off >= 0:
+                            extra_inputs.extend(["-itsoffset", f"{sync_off:.2f}", "-stream_loop", "-1", "-i", bgm_fp])
+                        else:
+                            extra_inputs.extend(["-ss", f"{abs(sync_off):.2f}", "-stream_loop", "-1", "-i", bgm_fp])
+                        bgm_vol = float(aud_cfg.get("bgm_volume", 0.25))
+                        filters.append(f"[{in_idx}:a]aresample=44100,atrim=0:{total_dur:.2f},volume={bgm_vol:.2f}{fade_flt}[a_bgm]")
+                        audio_mix_streams.append("[a_bgm]")
+                        in_idx += 1
 
             sfx_path = cls.get_or_create_hook_sfx() if eff.get("hook_sfx", True) else None
             if sfx_path and os.path.exists(sfx_path):
@@ -850,42 +851,57 @@ class VideoRenderer:
 
             t_start = time.time()
             last_pct = 45
-            while True:
-                if cancel_event and cancel_event.is_set():
-                    proc.kill()
-                    proc.wait()
-                    raise RuntimeError("Export cancelled by user.")
-                line = proc.stdout.readline()
-                if not line:
-                    if proc.poll() is not None:
+            stderr_txt = ""
+            try:
+                while True:
+                    if cancel_event and cancel_event.is_set():
+                        proc.kill()
+                        proc.wait()
+                        raise RuntimeError("Export cancelled by user.")
+                    line = proc.stdout.readline()
+                    if not line:
+                        if proc.poll() is not None:
+                            break
+                        time.sleep(0.05)
+                        continue
+                    line = line.strip()
+                    if line.startswith("out_time_us="):
+                        try:
+                            us = int(line.split("=", 1)[1])
+                            sec = min(total_dur, max(0.0, us / 1_000_000.0))
+                            frac = sec / total_dur
+                            pct = min(98, 45 + int(frac * 53))
+                            elapsed = time.time() - t_start
+                            eta_s = (elapsed / frac - elapsed) if frac > 0.08 else None
+                            if pct > last_pct:
+                                last_pct = pct
+                                notify(f"Encoding frame-accurate output ({pct}%)...", pct, eta_s)
+                        except ValueError:
+                            pass
+                    elif line == "progress=end":
                         break
-                    time.sleep(0.05)
-                    continue
-                line = line.strip()
-                if line.startswith("out_time_us="):
-                    try:
-                        us = int(line.split("=", 1)[1])
-                        sec = min(total_dur, max(0.0, us / 1_000_000.0))
-                        frac = sec / total_dur
-                        pct = min(98, 45 + int(frac * 53))
-                        elapsed = time.time() - t_start
-                        eta_s = (elapsed / frac - elapsed) if frac > 0.08 else None
-                        if pct > last_pct:
-                            last_pct = pct
-                            notify(f"Encoding frame-accurate output ({pct}%)...", pct, eta_s)
-                    except ValueError:
-                        pass
-                elif line == "progress=end":
-                    break
 
-            stderr_txt = proc.stderr.read() if proc.stderr else ""
-            rc = proc.wait()
+                stderr_txt = proc.stderr.read() if proc.stderr else ""
+                rc = proc.wait()
+            finally:
+                for stream in (proc.stdout, proc.stderr):
+                    if stream:
+                        try:
+                            stream.close()
+                        except Exception:
+                            pass
             if rc != 0 or not os.path.exists(output_path):
                 raise RuntimeError(f"FFmpeg Studio render error: {stderr_txt[-500:]}")
 
+            render_succeeded = True
             notify("Export finished!", 100, 0)
             return output_path
         finally:
+            if not render_succeeded and os.path.exists(output_path):
+                try:
+                    os.remove(output_path)
+                except Exception:
+                    pass
             for tf in temp_files:
                 if os.path.exists(tf):
                     try:

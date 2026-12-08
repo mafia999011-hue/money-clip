@@ -319,19 +319,46 @@ class StudioProjectStore:
             "duration": round(src_dur, 2),
         }
 
+        def _finite_float(val, name: str) -> float:
+            try:
+                num = float(val)
+            except (TypeError, ValueError):
+                raise ValueError(f"Invalid numeric timestamp for {name}")
+            if not math.isfinite(num):
+                raise ValueError(f"Non-finite timestamp for {name}")
+            return num
+
+        def _parse_range(item: dict, default_end: float, label: str, max_dur: float = None, min_len: float = 0.05) -> tuple:
+            s = _finite_float(item.get("start", 0.0), f"{label}.start")
+            e = _finite_float(item.get("end", default_end), f"{label}.end")
+            if s < 0 or e < 0:
+                raise ValueError(f"Negative timestamps are not allowed in {label}")
+            if e <= s:
+                raise ValueError(f"Invalid range in {label}: end ({e}) must be greater than start ({s})")
+            if max_dur is not None:
+                if s >= max_dur:
+                    raise ValueError(f"Start timestamp ({s}) exceeds media duration ({max_dur}) in {label}")
+                if e > max_dur + 0.5:
+                    raise ValueError(f"End timestamp ({e}) exceeds media duration ({max_dur}) in {label}")
+                e = min(max_dur, e)
+            if e - s < min_len:
+                raise ValueError(f"Duration too short in {label} (minimum {min_len}s)")
+            return s, e
+
+        if src_media.get("filename") and not safe_src:
+            raise ValueError("Invalid or unsupported source video filename")
+
         tracks = proj.get("tracks") or {}
+        raw_vcs = tracks.get("video_clips") or []
         clean_vcs = []
         total_tl_dur = 0.0
-        for vc in (tracks.get("video_clips") or [])[:30]:
+        for vc in raw_vcs[:30]:
             vc_type = "upload" if vc.get("source_type") == "upload" else "clip"
             vc_dir = uploads_dir if vc_type == "upload" else output_dir
             vc_file = sanitize_filename_in_dir(vc.get("source_file", "") or safe_src, vc_dir, ALLOWED_VIDEO_EXTS)
             if not vc_file:
-                continue
-            s = max(0.0, float(vc.get("start", 0.0)))
-            e = max(s + 0.2, min(src_dur, float(vc.get("end", s + 5.0))))
-            if e <= s:
-                continue
+                raise ValueError("Invalid or disallowed video clip filename")
+            s, e = _parse_range(vc, src_dur, "video_clip", max_dur=src_dur, min_len=0.2)
             total_tl_dur += (e - s)
             clean_vcs.append({
                 "id": sanitize_id(vc.get("id", "")) or f"vc_{uuid.uuid4().hex[:6]}",
@@ -340,7 +367,7 @@ class StudioProjectStore:
                 "source_type": vc_type,
                 "start": round(s, 3),
                 "end": round(e, 3),
-                "volume": max(0.0, min(3.0, float(vc.get("volume", 1.0)))),
+                "volume": max(0.0, min(3.0, _finite_float(vc.get("volume", 1.0), "video_clip.volume"))),
                 "muted": bool(vc.get("muted", False)),
                 "visible": bool(vc.get("visible", True)),
             })
@@ -350,9 +377,8 @@ class StudioProjectStore:
         for ov in (tracks.get("overlay_clips") or [])[:15]:
             ov_file = sanitize_filename_in_dir(ov.get("file", ""), uploads_dir, ALLOWED_VIDEO_EXTS | ALLOWED_IMAGE_EXTS)
             if not ov_file:
-                continue
-            s = max(0.0, float(ov.get("start", 0.0)))
-            e = max(s + 0.2, float(ov.get("end", s + 3.0)))
+                raise ValueError("Invalid or disallowed overlay clip filename")
+            s, e = _parse_range(ov, 3.0, "overlay_clip", max_dur=None, min_len=0.1)
             clean_overlays.append({
                 "id": sanitize_id(ov.get("id", "")) or f"ov_{uuid.uuid4().hex[:6]}",
                 "label": str(ov.get("label") or ov_file)[:40],
@@ -376,21 +402,28 @@ class StudioProjectStore:
             sanitize_filename_in_dir(bgm_file, MUSIC_DIR, ALLOWED_AUDIO_EXTS)
             or sanitize_filename_in_dir(bgm_file, uploads_dir, ALLOWED_AUDIO_EXTS)
         )
-        safe_repl = sanitize_filename_in_dir(aud.get("replacement_file", ""), uploads_dir, ALLOWED_AUDIO_EXTS)
-        a_trim_s = max(0.0, float(aud.get("audio_trim_start", 0.0)))
-        a_trim_e = max(a_trim_s + 0.2, float(aud.get("audio_trim_end", max(1.0, total_tl_dur))))
+        if bgm_file and not safe_bgm:
+            raise ValueError("Invalid or disallowed background music filename")
+        raw_repl = str(aud.get("replacement_file") or "")
+        safe_repl = sanitize_filename_in_dir(raw_repl, uploads_dir, ALLOWED_AUDIO_EXTS)
+        if raw_repl and not safe_repl:
+            raise ValueError("Invalid or disallowed replacement audio filename")
+        a_trim_s = _finite_float(aud.get("audio_trim_start", 0.0), "audio.trim_start")
+        a_trim_e = _finite_float(aud.get("audio_trim_end", max(1.0, total_tl_dur)), "audio.trim_end")
+        if a_trim_s < 0 or a_trim_e < 0 or a_trim_e <= a_trim_s:
+            raise ValueError("Invalid audio trim range: end must be greater than start and non-negative")
         tracks["audio"] = {
             "mode": mode,
-            "original_volume": max(0.0, min(3.0, float(aud.get("original_volume", 1.0)))),
+            "original_volume": max(0.0, min(3.0, _finite_float(aud.get("original_volume", 1.0), "audio.volume"))),
             "original_muted": bool(aud.get("original_muted", False)),
-            "fade_in": max(0.0, min(5.0, float(aud.get("fade_in", 0.05)))),
-            "fade_out": max(0.0, min(5.0, float(aud.get("fade_out", 0.15)))),
+            "fade_in": max(0.0, min(5.0, _finite_float(aud.get("fade_in", 0.05), "audio.fade_in"))),
+            "fade_out": max(0.0, min(5.0, _finite_float(aud.get("fade_out", 0.15), "audio.fade_out"))),
             "audio_trim_start": round(a_trim_s, 2),
             "audio_trim_end": round(a_trim_e, 2),
             "bgm_file": safe_bgm,
-            "bgm_volume": max(0.0, min(2.0, float(aud.get("bgm_volume", 0.25)))),
+            "bgm_volume": max(0.0, min(2.0, _finite_float(aud.get("bgm_volume", 0.25), "audio.bgm_volume"))),
             "replacement_file": safe_repl,
-            "sync_offset": max(-5.0, min(5.0, float(aud.get("sync_offset", 0.0)))),
+            "sync_offset": max(-5.0, min(5.0, _finite_float(aud.get("sync_offset", 0.0), "audio.sync_offset"))),
         }
 
         clean_texts = []
@@ -398,9 +431,11 @@ class StudioProjectStore:
             kind = txt.get("kind", "text")
             if kind not in ("title", "heading", "lower_third", "text", "callout", "shape", "watermark", "logo"):
                 kind = "text"
-            img_file = sanitize_filename_in_dir(txt.get("image_file", ""), uploads_dir, ALLOWED_IMAGE_EXTS)
-            s = max(0.0, float(txt.get("start", 0.0)))
-            e = max(s + 0.2, float(txt.get("end", s + 3.0)))
+            raw_img = str(txt.get("image_file") or "")
+            img_file = sanitize_filename_in_dir(raw_img, uploads_dir, ALLOWED_IMAGE_EXTS)
+            if raw_img and not img_file:
+                raise ValueError("Invalid or disallowed graphic image filename")
+            s, e = _parse_range(txt, 3.0, "text_overlay", max_dur=None, min_len=0.1)
             clean_texts.append({
                 "id": sanitize_id(txt.get("id", "")) or f"tx_{uuid.uuid4().hex[:6]}",
                 "kind": kind,
@@ -426,8 +461,7 @@ class StudioProjectStore:
             w_txt = str(sub.get("word", "")).strip()
             if not w_txt:
                 continue
-            s = max(0.0, float(sub.get("start", 0.0)))
-            e = max(s + 0.05, float(sub.get("end", s + 0.3)))
+            s, e = _parse_range(sub, 0.3, "subtitle", max_dur=None, min_len=0.05)
             clean_subs.append({
                 "word": w_txt[:60],
                 "start": round(s, 3),
