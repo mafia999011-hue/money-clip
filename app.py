@@ -223,7 +223,7 @@ def upload_file():
 def process():
     data = request.json or {}
     video_id = data.get("video_id")
-    reframe_mode = data.get("reframe_mode", "blurred_background")
+    reframe_mode = data.get("reframe_mode", "smart_ai")
     aspect_ratio = data.get("aspect_ratio", "9:16")
     dub_language = data.get("dub_language", "none")
     subtitle_preset = data.get("subtitle_preset", "hormozi")
@@ -509,7 +509,7 @@ def studio_render():
             tasks[task_id]["message"] = f"Rendering {mode} ({render_quality}, {aspect_ratio})..."
 
             # If trimming an already-rendered clip without source video, avoid double-burning progress/hook
-            reframe_mode = settings.get("reframe_mode", "blurred_background") if use_source else "center_crop"
+            reframe_mode = settings.get("reframe_mode", "smart_ai") if use_source else "center_crop"
 
             VideoRenderer.render_clip(
                 video_path=render_src,

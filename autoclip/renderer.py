@@ -150,8 +150,34 @@ class VideoRenderer:
         filters = []
         half_h = h // 2
         half_w = w // 2
+        sendcmd_track_path = None
 
-        if reframe_mode == "split_gaming":
+        if reframe_mode == "smart_ai":
+            # Smart AI Reframing: detects faces & active speakers, follows movement via sendcmd crop
+            sendcmd_track_path = os.path.splitext(output_path)[0] + "_track.txt"
+            track_info = VideoReframer.generate_smart_crop_track(
+                video_path=video_path,
+                start_time=start_time,
+                duration=duration,
+                target_w=w,
+                target_h=h,
+                sendcmd_path=sendcmd_track_path,
+                sample_fps=4.0,
+            )
+            escaped_cmd = sendcmd_track_path.replace("\\", "/").replace(":", r"\:").replace("'", r"\'")
+            cw = track_info["crop_w"]
+            ch = track_info["crop_h"]
+            ix = track_info["init_x"]
+            iy = track_info["init_y"]
+            zoom_expr = (
+                f",crop='w=iw*if(lt(mod(t,3.6),2.1),1,0.93)':'h=ih*if(lt(mod(t,3.6),2.1),1,0.93)':x=(iw-ow)/2:y=(ih-oh)/2"
+                if enable_dynamic_zoom else ""
+            )
+            filters.append(
+                f"[0:v]sendcmd=f='{escaped_cmd}',crop=w={cw}:h={ch}:x={ix}:y={iy}"
+                f"{zoom_expr},scale={w}:{h}:flags=bicubic,unsharp=5:5:0.6:5:5:0.0{color_filter}[v_base]"
+            )
+        elif reframe_mode == "split_gaming":
             # Gaming Streamer Split:
             # - Facecam cropped from stream top, gameplay screen cropped from action zone
             if w < h:
@@ -348,8 +374,15 @@ class VideoRenderer:
             output_path
         ])
 
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        if res.returncode != 0:
-            raise RuntimeError(f"FFmpeg render error: {res.stderr.decode('utf-8', errors='ignore')}")
+        try:
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            if res.returncode != 0:
+                raise RuntimeError(f"FFmpeg render error: {res.stderr.decode('utf-8', errors='ignore')}")
+        finally:
+            if sendcmd_track_path and os.path.exists(sendcmd_track_path):
+                try:
+                    os.remove(sendcmd_track_path)
+                except Exception:
+                    pass
 
         return output_path
