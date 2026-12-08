@@ -32,3 +32,6 @@ server.log
 data/cookies.txt
 cookies.txt
 data/telemetry.json
+data/projects/
+data/custom_presets.json
+output/thumbs/

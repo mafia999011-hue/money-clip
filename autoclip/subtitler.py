@@ -150,15 +150,95 @@ STYLE_PRESETS = {
         "outline": "&H00000000&",   # Pitch Black
         "font_size": 78,
         "outline_w": 9
-    }
+    },
+    # Money Clip Studio Named Presets
+    "modern": {
+        "name": "Modern Clean",
+        "highlight": "&H00F8BD38&",
+        "base": "&H00FFFFFF&",
+        "outline": "&H001E293B&",
+        "font_size": 70,
+        "outline_w": 6,
+        "font": "DejaVu Sans",
+    },
+    "minimal": {
+        "name": "Minimal",
+        "highlight": "&H00FFFFFF&",
+        "base": "&H00E2E8F0&",
+        "outline": "&H00000000&",
+        "font_size": 60,
+        "outline_w": 4,
+        "font": "DejaVu Sans",
+    },
+    "cinematic": {
+        "name": "Cinematic",
+        "highlight": "&H0078C3E5&",
+        "base": "&H00F8FAFC&",
+        "outline": "&H00000000&",
+        "font_size": 64,
+        "outline_w": 5,
+        "font": "DejaVu Serif",
+    },
+    "bold_viral": {
+        "name": "Bold Viral Captions",
+        "highlight": "&H0000FFFF&",
+        "base": "&H00FFFFFF&",
+        "outline": "&H00000000&",
+        "font_size": 78,
+        "outline_w": 9,
+        "font": "Arial",
+    },
+    "karaoke": {
+        "name": "Karaoke",
+        "highlight": "&H0000FF66&",
+        "base": "&H00FFFFFF&",
+        "outline": "&H00000000&",
+        "font_size": 74,
+        "outline_w": 8,
+        "font": "Arial",
+    },
+    "podcast": {
+        "name": "Podcast",
+        "highlight": "&H0000D7FF&",
+        "base": "&H00FFFFFF&",
+        "outline": "&H00111827&",
+        "font_size": 68,
+        "outline_w": 6,
+        "font": "DejaVu Sans",
+    },
+    "professional": {
+        "name": "Professional",
+        "highlight": "&H00FFAA00&",
+        "base": "&H00FFFFFF&",
+        "outline": "&H000F172A&",
+        "font_size": 64,
+        "outline_w": 5,
+        "font": "DejaVu Sans",
+    },
 }
 
 ASPECT_RESOLUTIONS = {
-    "9:16": {"720p": (720, 1280), "1080p": (1080, 1920), "1440p": (1440, 2560), "margin_ratio": 0.25},
-    "1:1":  {"720p": (720, 720),   "1080p": (1080, 1080), "1440p": (1440, 1440), "margin_ratio": 0.14},
-    "16:9": {"720p": (1280, 720),  "1080p": (1920, 1080), "1440p": (2560, 1440), "margin_ratio": 0.12},
-    "4:5":  {"720p": (720, 900),   "1080p": (1080, 1350), "1440p": (1440, 1800), "margin_ratio": 0.18},
+    "9:16": {"480p": (480, 854), "720p": (720, 1280), "1080p": (1080, 1920), "1440p": (1440, 2560), "4k": (2160, 3840), "margin_ratio": 0.25},
+    "1:1":  {"480p": (480, 480), "720p": (720, 720),   "1080p": (1080, 1080), "1440p": (1440, 1440), "4k": (2160, 2160), "margin_ratio": 0.14},
+    "16:9": {"480p": (854, 480), "720p": (1280, 720),  "1080p": (1920, 1080), "1440p": (2560, 1440), "4k": (3840, 2160), "margin_ratio": 0.12},
+    "4:5":  {"480p": (480, 600), "720p": (720, 900),   "1080p": (1080, 1350), "1440p": (1440, 1800), "4k": (2160, 2700), "margin_ratio": 0.18},
 }
+
+
+def hex_to_ass_color(hex_str: str, opacity: float = 1.0) -> str:
+    """Converts #RRGGBB + opacity (0..1) into ASS &HAABBGGRR& color."""
+    s = (hex_str or "#FFFFFF").strip().lstrip("#")
+    if len(s) != 6:
+        s = "FFFFFF"
+    try:
+        r = int(s[0:2], 16)
+        g = int(s[2:4], 16)
+        b = int(s[4:6], 16)
+    except ValueError:
+        r, g, b = 255, 255, 255
+    alpha = int(round((1.0 - max(0.0, min(1.0, opacity))) * 255))
+    return f"&H{alpha:02X}{b:02X}{g:02X}{r:02X}&"
+
 
 class SubtitleGenerator:
     @staticmethod
@@ -182,22 +262,54 @@ class SubtitleGenerator:
         words_per_group: int = 2,
         video_quality: str = "1080p",
         hook_headline: str = None,
-        show_hook_header: bool = True
-    ) -> str:
+        show_hook_header: bool = True,
+        style_override: dict = None,
+        custom_dims: tuple = None,
+    ) -> tuple:
         preset = STYLE_PRESETS.get(preset_name, STYLE_PRESETS["hormozi"])
-        highlight_color = preset["highlight"]
-        base_color = preset["base"]
-        outline_color = preset["outline"]
+        ov = style_override or {}
 
-        ar_cfg = ASPECT_RESOLUTIONS.get(aspect_ratio, ASPECT_RESOLUTIONS["9:16"])
-        res_x, res_y = ar_cfg.get(video_quality, ar_cfg["1080p"])
+        highlight_color = hex_to_ass_color(ov["highlight_color"]) if ov.get("highlight_color") else preset["highlight"]
+        base_color = hex_to_ass_color(ov["color"]) if ov.get("color") else preset["base"]
+        outline_color = hex_to_ass_color(ov["outline_color"]) if ov.get("outline_color") else preset["outline"]
+
+        if custom_dims and len(custom_dims) == 2:
+            res_x, res_y = int(custom_dims[0]), int(custom_dims[1])
+            margin_ratio = 0.18 if res_x >= res_y else 0.24
+        else:
+            ar_cfg = ASPECT_RESOLUTIONS.get(aspect_ratio, ASPECT_RESOLUTIONS["9:16"])
+            res_x, res_y = ar_cfg.get(video_quality, ar_cfg["1080p"])
+            margin_ratio = ar_cfg.get("margin_ratio", 0.25)
+
         scale_ref = min(res_x, res_y)
+        base_font_sz = int(ov.get("font_size") or preset.get("font_size", 76))
+        base_out_w = int(ov.get("outline_width") if ov.get("outline_width") is not None else preset.get("outline_w", 8))
+        shadow_val = int(ov.get("shadow") if ov.get("shadow") is not None else 4)
+        font_name = str(ov.get("font") or preset.get("font") or "Arial")
 
-        font_size = int(preset["font_size"] * (scale_ref / 1080))
-        outline_w = max(4, int(preset["outline_w"] * (scale_ref / 1080)))
-        margin_v = int(res_y * ar_cfg.get("margin_ratio", 0.25))
+        bg_opacity = float(ov.get("bg_opacity", 0.0))
+        border_style = 3 if bg_opacity > 0.05 else 1
+        back_color = hex_to_ass_color(ov.get("bg_color", "#000000"), bg_opacity) if bg_opacity > 0.05 else "&H80000000&"
 
-        hook_font_size = int(font_size * 0.72)
+        pos = str(ov.get("position", "bottom")).lower()
+        align_h = str(ov.get("alignment", "center")).lower()
+        row_base = {"bottom": 1, "middle": 4, "top": 7}.get(pos, 1)
+        col_off = {"left": 0, "center": 1, "right": 2}.get(align_h, 1)
+        ass_alignment = row_base + col_off
+
+        if pos == "middle":
+            margin_v = int(res_y * 0.05)
+        elif pos == "top":
+            margin_v = int(res_y * 0.14)
+        else:
+            margin_v = int(res_y * margin_ratio)
+
+        animation = str(ov.get("animation", "karaoke_pop")).lower()
+
+        font_size = max(18, int(base_font_sz * (scale_ref / 1080)))
+        outline_w = max(0, int(base_out_w * (scale_ref / 1080)))
+
+        hook_font_size = max(18, int(font_size * 0.72))
         hook_margin_v = int(res_y * 0.10)
 
         valid_words = []
@@ -245,8 +357,8 @@ class SubtitleGenerator:
             "",
             "[V4+ Styles]",
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-            f"Style: Default,Arial,{font_size},{base_color},&H000000FF&,{outline_color},&H80000000&,-1,0,0,0,100,100,2,0,1,{outline_w},4,2,60,60,{margin_v},1",
-            f"Style: HookHeader,Arial,{hook_font_size},{highlight_color},&H000000FF&,{outline_color},&H90000000&,-1,0,0,0,100,100,2,0,1,{max(5, int(outline_w*0.85))},4,8,60,60,{hook_margin_v},1",
+            f"Style: Default,{font_name},{font_size},{base_color},&H000000FF&,{outline_color},{back_color},-1,0,0,0,100,100,2,0,{border_style},{outline_w},{shadow_val},{ass_alignment},60,60,{margin_v},1",
+            f"Style: HookHeader,{font_name},{hook_font_size},{highlight_color},&H000000FF&,{outline_color},&H90000000&,-1,0,0,0,100,100,2,0,1,{max(3, int(outline_w*0.85))},4,8,60,60,{hook_margin_v},1",
             "",
             "[Events]",
             "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
@@ -314,15 +426,22 @@ class SubtitleGenerator:
                 line_parts = []
                 for idx, item in enumerate(chunk):
                     if idx == active_idx:
-                        # Enhanced dynamic scale-pop (130% for viral power words, 122% standard)
                         clean_w = item.get("clean_word", "")
                         is_power = bool(item.get("emoji")) or clean_w in EMOJI_KEYWORDS or clean_w in {"NEVER", "ALWAYS", "SECRET", "MISTAKE", "CRAZY", "STOP", "INSANE", "WAIT", "SHOCKING", "DANGER", "MONEY"}
-                        scale = "130" if is_power else "122"
-                        line_parts.append(
-                            rf"{{\fscx{scale}\fscy{scale}\c{highlight_color}\b1}}" +
-                            item["word"] +
-                            rf"{{\fscx100\fscy100\c{base_color}\b1}}"
-                        )
+                        if animation == "none":
+                            line_parts.append(item["word"])
+                        elif animation == "fade":
+                            line_parts.append(rf"{{\fad(120,80)\c{highlight_color}\b1}}{item['word']}{{\c{base_color}\b1}}")
+                        elif animation == "slide":
+                            line_parts.append(rf"{{\fscx112\fscy112\t(0,110,\fscx100\fscy100)\c{highlight_color}\b1}}{item['word']}{{\c{base_color}\b1}}")
+                        else:
+                            # karaoke_pop
+                            scale = "130" if is_power else "122"
+                            line_parts.append(
+                                rf"{{\fscx{scale}\fscy{scale}\c{highlight_color}\b1}}" +
+                                item["word"] +
+                                rf"{{\fscx100\fscy100\c{base_color}\b1}}"
+                            )
                     else:
                         line_parts.append(item["word"])
 

@@ -3,239 +3,482 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Money Clip Studio — Timeline Video Editor</title>
+  <title>Money Clip Studio — Professional Video Editor</title>
   <link rel="stylesheet" href="/static/css/style.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 </head>
-<body>
-  <div class="app-container studio-shell">
-    <!-- Top Bar -->
-    <header class="header">
-      <div class="logo">
-        <span class="logo-icon">💰</span>
-        <h1>Money<span>Clip</span></h1>
-        <span class="badge">Studio Editor</span>
+<body class="studio-body">
+  <div class="nle-app">
+    <!-- Top Navigation & Project Bar -->
+    <header class="nle-topbar">
+      <div class="nle-top-left">
+        <a href="/" class="nle-brand" title="Back to Money Clip">
+          <span>💰</span><strong>Money<span>Clip</span></strong>
+        </a>
+        <nav class="nle-nav">
+          <a href="/" class="nav-link">⚡ Clipper</a>
+          <a href="/studio" class="nav-link active">✂️ Studio</a>
+          <a href="/history" class="nav-link">📁 Library</a>
+          <a href="/diagnostics" class="nav-link">📊 API &amp; Errors</a>
+        </nav>
       </div>
 
-      <nav class="nav-links">
-        <a href="/" class="nav-link">⚡ Clipper</a>
-        <a href="/studio" class="nav-link active">✂️ Studio</a>
-        <a href="/history" class="nav-link">📁 Library</a>
-        <a href="/diagnostics" class="nav-link">📊 API &amp; Errors</a>
-      </nav>
+      <div class="nle-project-bar">
+        <input type="text" id="projectNameInput" class="nle-proj-name" value="Untitled Edit" title="Project Name">
+        <span id="autosaveStatus" class="nle-autosave-pill">Ready</span>
+        <button type="button" id="btnUndo" class="t-btn" title="Undo (Ctrl+Z)" disabled>↩️</button>
+        <button type="button" id="btnRedo" class="t-btn" title="Redo (Ctrl+Y)" disabled>↪️</button>
+        <button type="button" id="btnSaveProject" class="t-btn" title="Save Version Snapshot (Ctrl+S)">💾 Save</button>
+        <button type="button" id="btnDuplicateProject" class="t-btn" title="Duplicate Project">📋</button>
+        <button type="button" id="btnVersionsModal" class="t-btn" title="Recover Previous Versions">🕒</button>
+        <button type="button" id="btnHelpGuide" class="t-btn" title="Shortcuts &amp; Editing Guide">❓</button>
+      </div>
 
-      <div class="studio-top-actions">
-        <select id="studioClipSelect" class="studio-clip-select" title="Choose a clip to edit">
-          <option value="">Loading clips...</option>
-        </select>
-        <button type="button" id="renderPreviewBtn" class="btn-studio-preview" disabled>
-          👁️ Render Preview
+      <div class="nle-top-right">
+        <button type="button" id="renderPreviewBtn" class="btn-studio-preview" disabled title="Render quick FFmpeg draft to preview exact output">
+          👁️ Preview Render
         </button>
-        <button type="button" id="exportClipBtn" class="btn-studio-export" disabled>
-          🚀 Export Clip
+        <button type="button" id="exportClipBtn" class="btn-studio-export" disabled title="Export final video using Export Panel settings">
+          🚀 Export
         </button>
-        <a id="studioDownloadLink" class="btn-studio-dl" style="display: none;" download>
-          ⬇️ Download
-        </a>
+        <a id="studioDownloadLink" class="btn-studio-dl" style="display:none;" download>⬇️ Download</a>
       </div>
     </header>
 
-    <!-- Render Progress Strip -->
-    <div id="studioProgressBarWrap" class="studio-render-banner" style="display: none;">
+    <!-- Render Progress & Cancel Banner -->
+    <div id="studioProgressBarWrap" class="studio-render-banner" style="display:none;">
       <div class="studio-render-info">
         <span id="studioProgressMsg">Preparing render...</span>
-        <strong id="studioProgressPct">0%</strong>
+        <div class="render-eta-actions">
+          <span id="studioProgressEta" class="eta-pill"></span>
+          <strong id="studioProgressPct">0%</strong>
+          <button type="button" id="btnCancelRender" class="btn-danger-outline" style="padding:3px 10px; font-size:11px;">✕ Cancel</button>
+        </div>
       </div>
-      <div class="progress-bar-container" style="margin: 6px 0 0;">
+      <div class="progress-bar-container" style="margin:6px 0 0;">
         <div class="progress-bar-fill" id="studioProgressFill"></div>
       </div>
     </div>
 
-    <!-- Studio Workspace -->
-    <main class="studio-workspace">
-      <!-- Center Split: Video Monitor + Inspector -->
-      <div class="studio-main-grid">
-        <!-- Left: Video Preview Monitor -->
-        <section class="card studio-monitor-card">
-          <div class="monitor-top-bar">
-            <div class="monitor-mode-pills">
-              <button type="button" class="mon-pill active" id="modeLiveBtn">⚡ Live Timeline Preview</button>
-              <button type="button" class="mon-pill" id="modeRenderedBtn" disabled>🎬 Rendered Draft</button>
+    <!-- Main 3-Column Studio Workspace -->
+    <div class="nle-workspace">
+      <!-- Left Sidebar: Tool Rail + Drawer -->
+      <aside class="nle-left-sidebar card">
+        <div class="nle-tool-rail" id="leftToolRail">
+          <button type="button" class="rail-btn active" data-panel="media" title="Open Clips, Uploads &amp; Projects">🎞️<span>Media</span></button>
+          <button type="button" class="rail-btn" data-panel="subtitles" title="Edit Subtitles &amp; Presets">💬<span>Subtitles</span></button>
+          <button type="button" class="rail-btn" data-panel="audio" title="Volume, Fades, Music &amp; Sync">🔊<span>Audio</span></button>
+          <button type="button" class="rail-btn" data-panel="text" title="Add Titles, Lower Thirds, Shapes &amp; Logos">✏️<span>Text/GFX</span></button>
+          <button type="button" class="rail-btn" data-panel="effects" title="Aspect Ratio, Reframing &amp; Effects">✨<span>Effects</span></button>
+          <button type="button" class="rail-btn" data-panel="export" title="Resolution, FPS, Format &amp; Quality">⚙️<span>Export</span></button>
+        </div>
+
+        <div class="nle-tool-drawer">
+          <!-- Panel 1: Media & Projects -->
+          <div class="tool-panel active" id="panel-media">
+            <div class="panel-heading">📁 Open Clip, Video or Project</div>
+            <label class="field-lbl">Saved Projects</label>
+            <select id="projectPickerSelect" class="studio-input"></select>
+            <label class="field-lbl">AI-Generated Clips</label>
+            <select id="clipPickerSelect" class="studio-input"></select>
+            <label class="field-lbl">Uploaded Videos</label>
+            <select id="uploadPickerSelect" class="studio-input"></select>
+
+            <div class="upload-asset-box">
+              <label class="field-lbl">Upload Media (Video / Audio / Logo PNG)</label>
+              <input type="file" id="studioAssetUpload" accept="video/*,audio/*,image/png,image/jpeg,image/webp" class="studio-input">
+              <div id="assetUploadStatus" class="muted-note">Supports MP4, MOV, MKV, MP3, WAV, PNG, JPG</div>
             </div>
-            <span class="source-mode-badge" id="sourceModeBadge">Checking source...</span>
+
+            <div class="panel-subbox">
+              <div class="panel-heading" style="margin-bottom:6px;">➕ Track 2 Overlay (PIP / Logo)</div>
+              <select id="overlayAssetSelect" class="studio-input">
+                <option value="">Select uploaded video/image...</option>
+              </select>
+              <button type="button" id="btnAddOverlayClip" class="btn-mini" style="width:100%; margin-top:6px;">+ Add to Overlay Track (V2)</button>
+            </div>
           </div>
 
-          <!-- Aspect-Aware Monitor Stage -->
-          <div class="studio-stage-wrap">
-            <div class="studio-stage ratio-9-16" id="studioStage">
-              <video id="studioVideo" playsinline preload="auto"></video>
-              <video id="renderedPreviewVideo" playsinline controls loop style="display: none;"></video>
-
-              <!-- Live WYSIWYG Overlays (active in Live Timeline Preview) -->
-              <div id="liveOverlayLayer" class="live-overlay-layer">
-                <div id="liveHookEmoji" class="live-hook-emoji">🤯</div>
-                <div id="liveHookBanner" class="live-hook-banner">HOOK HEADLINE</div>
-                <div id="liveCaptionEmoji" class="live-caption-emoji"></div>
-                <div id="liveCaptionBox" class="live-caption-box">SUBTITLES PREVIEW</div>
-                <div id="liveProgressTrack" class="live-progress-track">
-                  <div id="liveProgressFill" class="live-progress-fill"></div>
-                </div>
+          <!-- Panel 2: Subtitles & Styling Presets -->
+          <div class="tool-panel" id="panel-subtitles" style="display:none;">
+            <div class="panel-heading">💬 Subtitles &amp; Presets</div>
+            <div class="form-row-2">
+              <div>
+                <label class="field-lbl">Preset</label>
+                <select id="subPresetSelect" class="studio-input">
+                  <option value="bold_viral">Bold Viral Captions</option>
+                  <option value="modern">Modern</option>
+                  <option value="minimal">Minimal</option>
+                  <option value="cinematic">Cinematic</option>
+                  <option value="karaoke">Karaoke</option>
+                  <option value="podcast">Podcast</option>
+                  <option value="professional">Professional</option>
+                  <option value="mrbeast">MrBeast Neon</option>
+                  <option value="cyberpunk">Cyberpunk Cyan</option>
+                  <option value="custom">Custom</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-lbl">Animation</label>
+                <select id="subAnimSelect" class="studio-input">
+                  <option value="karaoke_pop">Karaoke Pop</option>
+                  <option value="fade">Fade</option>
+                  <option value="slide">Slide</option>
+                  <option value="none">None</option>
+                </select>
               </div>
             </div>
-          </div>
 
-          <!-- Transport Controls -->
-          <div class="studio-transport">
-            <div class="transport-left">
-              <button type="button" id="btnPlayPause" class="t-btn t-btn-play" title="Play / Pause (Space)">▶️</button>
-              <button type="button" id="btnStepBack" class="t-btn" title="Step -0.1s">⏪ 0.1s</button>
-              <button type="button" id="btnStepFwd" class="t-btn" title="Step +0.1s">0.1s ⏩</button>
-              <button type="button" id="btnJumpIn" class="t-btn" title="Jump to Trim In">[ In</button>
-              <button type="button" id="btnJumpOut" class="t-btn" title="Jump to Trim Out">Out ]</button>
+            <div class="preset-save-row">
+              <input type="text" id="customPresetName" class="studio-input" placeholder="Save preset name...">
+              <button type="button" id="btnSaveCustomPreset" class="btn-mini">Save Preset</button>
             </div>
 
-            <div class="transport-time">
-              <span id="timePlayhead">00:00.00</span> / <span id="timeClipDur">00:00.00</span>
+            <div class="form-row-2">
+              <div>
+                <label class="field-lbl">Font</label>
+                <select id="subFontSelect" class="studio-input">
+                  <option value="Arial">Bold Sans (Arial)</option>
+                  <option value="DejaVu Sans">DejaVu Sans</option>
+                  <option value="DejaVu Serif">DejaVu Serif</option>
+                  <option value="DejaVu Sans Mono">Monospace</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-lbl">Font Size</label>
+                <input type="number" id="subFontSize" class="studio-input" min="24" max="130" value="76">
+              </div>
             </div>
 
-            <div class="transport-right">
-              <label class="loop-toggle">
-                <input type="checkbox" id="chkLoopTrim" checked>
-                <span>🔁 Loop Clip</span>
-              </label>
+            <div class="form-row-3">
+              <div><label class="field-lbl">Text</label><input type="color" id="subColor" value="#FFFFFF" class="color-in"></div>
+              <div><label class="field-lbl">Highlight</label><input type="color" id="subHighlightColor" value="#FFE600" class="color-in"></div>
+              <div><label class="field-lbl">Outline</label><input type="color" id="subOutlineColor" value="#000000" class="color-in"></div>
             </div>
-          </div>
-        </section>
 
-        <!-- Right: Editing Inspector -->
-        <section class="card studio-inspector-card">
-          <div class="inspector-tabs">
-            <button type="button" class="insp-tab active" data-tab="subtitles">💬 Subtitles &amp; Timing</button>
-            <button type="button" class="insp-tab" data-tab="style">🎨 Hook &amp; Style</button>
-          </div>
+            <div class="form-row-3">
+              <div><label class="field-lbl">Outline W</label><input type="number" id="subOutlineW" class="studio-input" min="0" max="18" value="8"></div>
+              <div><label class="field-lbl">Shadow</label><input type="number" id="subShadow" class="studio-input" min="0" max="12" value="4"></div>
+              <div><label class="field-lbl">BG Box %</label><input type="number" id="subBgOpacity" class="studio-input" min="0" max="100" value="0"></div>
+            </div>
 
-          <!-- Tab 1: Subtitles & Timing -->
-          <div id="tabSubtitles" class="insp-panel active">
-            <div class="timing-toolbar">
+            <div class="form-row-2">
+              <div>
+                <label class="field-lbl">Position</label>
+                <select id="subPosition" class="studio-input">
+                  <option value="bottom">Bottom</option>
+                  <option value="middle">Middle</option>
+                  <option value="top">Top</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-lbl">Alignment</label>
+                <select id="subAlign" class="studio-input">
+                  <option value="center">Center</option>
+                  <option value="left">Left</option>
+                  <option value="right">Right</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-field">
+              <label class="field-lbl">Top Hook Headline</label>
+              <input type="text" id="editHookHeadline" class="studio-input" placeholder="WAIT TILL THE END! 🤯">
+            </div>
+            <div class="studio-toggles-grid">
+              <label class="checkbox-label"><input type="checkbox" id="editShowHookHeader" checked> <span>Hook Banner</span></label>
+              <label class="checkbox-label"><input type="checkbox" id="editEnableEmojis" checked> <span>Viral Emojis</span></label>
+            </div>
+
+            <div class="timing-toolbar" style="margin-top:8px;">
               <div class="nudge-group">
-                <span class="nudge-label">Shift All:</span>
                 <button type="button" class="nudge-btn" data-shift="-0.25">-0.25s</button>
                 <button type="button" class="nudge-btn" data-shift="-0.05">-0.05s</button>
                 <button type="button" class="nudge-btn" data-shift="0.05">+0.05s</button>
                 <button type="button" class="nudge-btn" data-shift="0.25">+0.25s</button>
               </div>
               <div class="subtitle-tool-actions">
-                <button type="button" id="btnAddWord" class="btn-mini">+ Word</button>
-                <button type="button" id="btnRetranscribe" class="btn-mini btn-mini-ai" title="Use Gemini AI to re-sync subtitles to current trimmed audio">
-                  🤖 AI Re-Sync
-                </button>
+                <button type="button" id="btnAddWord" class="btn-mini">+ Cue</button>
+                <button type="button" id="btnRetranscribe" class="btn-mini btn-mini-ai">🤖 Re-Sync</button>
               </div>
             </div>
+            <div id="wordsEditorList" class="words-editor-list compact-words-list"></div>
+          </div>
 
-            <div id="wordsEditorList" class="words-editor-list">
-              <div class="empty-row">Select a clip to edit its word timings and subtitles.</div>
+          <!-- Panel 3: Audio Editing -->
+          <div class="tool-panel" id="panel-audio" style="display:none;">
+            <div class="panel-heading">🔊 Audio &amp; Music Mixing</div>
+            <label class="field-lbl">Audio Mode</label>
+            <select id="audioModeSelect" class="studio-input">
+              <option value="original">Original Clip Audio (Default)</option>
+              <option value="mix_bgm">Original Audio + Background Music</option>
+              <option value="replace">Replace Audio Track Completely</option>
+            </select>
+
+            <div class="form-field">
+              <label class="field-lbl">Original Audio Volume: <strong id="origVolLabel">100%</strong></label>
+              <input type="range" id="origAudioVol" min="0" max="200" value="100">
+            </div>
+
+            <label class="checkbox-label"><input type="checkbox" id="origAudioMute"> <span>🔇 Mute Original Audio</span></label>
+
+            <div class="form-row-2">
+              <div><label class="field-lbl">Fade In (s)</label><input type="number" id="audioFadeIn" step="0.05" min="0" max="5" value="0.05" class="studio-input"></div>
+              <div><label class="field-lbl">Fade Out (s)</label><input type="number" id="audioFadeOut" step="0.05" min="0" max="5" value="0.15" class="studio-input"></div>
+            </div>
+
+            <div class="form-row-2">
+              <div><label class="field-lbl">Audio Trim In (s)</label><input type="number" id="audioTrimStart" step="0.1" min="0" value="0" class="studio-input"></div>
+              <div><label class="field-lbl">Audio Trim Out (s)</label><input type="number" id="audioTrimEnd" step="0.1" min="0.5" value="20" class="studio-input"></div>
+            </div>
+
+            <div class="form-field">
+              <label class="field-lbl">Background Music Track</label>
+              <select id="bgmSelect" class="studio-input">
+                <option value="">None</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label class="field-lbl">Music Volume: <strong id="bgmVolLabel">25%</strong></label>
+              <input type="range" id="bgmVol" min="0" max="150" value="25">
+            </div>
+
+            <div class="form-field">
+              <label class="field-lbl">Replacement Audio Track</label>
+              <select id="replaceAudioSelect" class="studio-input">
+                <option value="">Select uploaded audio...</option>
+              </select>
+            </div>
+
+            <div class="form-field">
+              <label class="field-lbl">Audio/Video Sync Offset (s): <strong id="syncOffLabel">0.0s</strong></label>
+              <input type="range" id="audioSyncOffset" min="-3" max="3" step="0.1" value="0">
+            </div>
+          </div>
+
+          <!-- Panel 4: Text & Graphics -->
+          <div class="tool-panel" id="panel-text" style="display:none;">
+            <div class="panel-heading">✏️ Text, Shapes &amp; Logos</div>
+            <div class="gfx-preset-btns">
+              <button type="button" class="btn-mini gfx-add-btn" data-kind="title">+ Title</button>
+              <button type="button" class="btn-mini gfx-add-btn" data-kind="heading">+ Heading</button>
+              <button type="button" class="btn-mini gfx-add-btn" data-kind="lower_third">+ Lower 3rd</button>
+              <button type="button" class="btn-mini gfx-add-btn" data-kind="callout">+ Callout</button>
+              <button type="button" class="btn-mini gfx-add-btn" data-kind="shape">+ Shape</button>
+              <button type="button" class="btn-mini gfx-add-btn" data-kind="watermark">+ Watermark</button>
+            </div>
+
+            <div class="panel-subbox">
+              <label class="field-lbl">Logo / Image Watermark</label>
+              <select id="logoAssetSelect" class="studio-input">
+                <option value="">Select uploaded PNG/JPG...</option>
+              </select>
+              <button type="button" id="btnAddLogoOverlay" class="btn-mini" style="width:100%; margin-top:6px;">+ Add Logo Overlay</button>
+            </div>
+
+            <div id="textOverlaysList" class="text-overlays-list">
+              <div class="empty-row">No text or graphic overlays added yet.</div>
+            </div>
+          </div>
+
+          <!-- Panel 5: Aspect Ratio, Reframing & Effects -->
+          <div class="tool-panel" id="panel-effects" style="display:none;">
+            <div class="panel-heading">✨ Aspect Ratio &amp; Effects</div>
+            <label class="field-lbl">Aspect Ratio</label>
+            <select id="editAspectRatio" class="studio-input">
+              <option value="9:16">9:16 — Reels, Shorts &amp; TikTok</option>
+              <option value="16:9">16:9 — YouTube Landscape</option>
+              <option value="1:1">1:1 — Square</option>
+              <option value="4:5">4:5 — Instagram Portrait</option>
+              <option value="custom">Custom Dimensions</option>
+            </select>
+
+            <div id="customDimsRow" class="form-row-2" style="display:none;">
+              <div><label class="field-lbl">Width (px)</label><input type="number" id="customArW" min="240" max="3840" step="2" value="1080" class="studio-input"></div>
+              <div><label class="field-lbl">Height (px)</label><input type="number" id="customArH" min="240" max="3840" step="2" value="1920" class="studio-input"></div>
+            </div>
+
+            <label class="field-lbl">Smart Reframing Mode</label>
+            <select id="editReframeMode" class="studio-input">
+              <option value="smart_ai">🎯 Smart AI Speaker Tracking (Face + Motion)</option>
+              <option value="blurred_background">✨ Blurred Background Pad</option>
+              <option value="center_crop">🎯 Center Crop</option>
+              <option value="cinema_letterbox">🎬 Cinema Letterbox</option>
+              <option value="split_gaming">🎮 Streamer Split</option>
+            </select>
+
+            <div class="studio-toggles-grid" style="margin-top:8px;">
+              <label class="checkbox-label"><input type="checkbox" id="editDynamicZoom" checked> <span>🎬 Micro-Zoom Cuts</span></label>
+              <label class="checkbox-label"><input type="checkbox" id="editProgressBar" checked> <span>⏳ Progress Bar</span></label>
+              <label class="checkbox-label"><input type="checkbox" id="editColorPop" checked> <span>🎨 Color Pop</span></label>
+              <label class="checkbox-label"><input type="checkbox" id="editAudioBoost" checked> <span>🔊 Voice Boost</span></label>
+              <label class="checkbox-label"><input type="checkbox" id="editHookSfx" checked> <span>💥 Whoosh SFX</span></label>
+              <label class="checkbox-label"><input type="checkbox" id="editSeamlessLoop" checked> <span>🔄 Seamless Loop</span></label>
             </div>
           </div>
 
-          <!-- Tab 2: Hook & Style -->
-          <div id="tabStyle" class="insp-panel" style="display: none;">
-            <div class="style-form-grid">
-              <div class="form-field">
-                <label>Clip Title</label>
-                <input type="text" id="editClipTitle" class="studio-input" placeholder="Viral Clip Title">
+          <!-- Panel 6: Export System -->
+          <div class="tool-panel" id="panel-export" style="display:none;">
+            <div class="panel-heading">🚀 Export Settings</div>
+            <div class="form-row-2">
+              <div>
+                <label class="field-lbl">Resolution</label>
+                <select id="expResolution" class="studio-input">
+                  <option value="480p">480p SD</option>
+                  <option value="720p">720p HD</option>
+                  <option value="1080p" selected>1080p Full HD</option>
+                  <option value="1440p">1440p 2K</option>
+                  <option value="4k">4K UHD</option>
+                </select>
               </div>
-
-              <div class="form-field">
-                <label>Top Hook Banner Headline</label>
-                <input type="text" id="editHookHeadline" class="studio-input" placeholder="WAIT TILL THE END! 🤯">
-              </div>
-
-              <div class="form-row-2">
-                <div class="form-field">
-                  <label>Subtitle Style Preset</label>
-                  <select id="editSubtitlePreset" class="studio-input">
-                    <option value="hormozi">Hormozi Bold Yellow</option>
-                    <option value="mrbeast">MrBeast Neon Green</option>
-                    <option value="cyberpunk">Cyberpunk Cyan</option>
-                    <option value="sunset">Sunset Pink</option>
-                    <option value="devin">Devin Gold &amp; Red</option>
-                    <option value="minimal_clean">Clean White &amp; Blue</option>
-                    <option value="ali_abdaal">Ali Abdaal Minimalist</option>
-                    <option value="iman_gadzhi">Iman Gadzhi Luxury Gold</option>
-                    <option value="gaming_rgb">Gaming Neon RGB</option>
-                    <option value="vhs_retro">Retro 90s VHS</option>
-                    <option value="crimson_urgent">Crimson Red</option>
-                  </select>
-                </div>
-
-                <div class="form-field">
-                  <label>Reframe Layout</label>
-                  <select id="editReframeMode" class="studio-input">
-                    <option value="smart_ai">🎯 Smart AI Speaker Tracking (Face + Motion)</option>
-                    <option value="blurred_background">Blurred Background</option>
-                    <option value="center_crop">Center Crop</option>
-                    <option value="cinema_letterbox">Cinema Letterbox</option>
-                    <option value="split_gaming">Streamer Split (Cam+Game)</option>
-                    <option value="split_reaction">Reaction 50/50 Split</option>
-                  </select>
-                </div>
-              </div>
-
-              <div class="form-row-2">
-                <div class="form-field">
-                  <label>Aspect Ratio</label>
-                  <select id="editAspectRatio" class="studio-input">
-                    <option value="9:16">9:16 Vertical</option>
-                    <option value="1:1">1:1 Square</option>
-                    <option value="16:9">16:9 Landscape</option>
-                    <option value="4:5">4:5 Portrait</option>
-                  </select>
-                </div>
-
-                <div class="form-field">
-                  <label>Export Quality</label>
-                  <select id="editVideoQuality" class="studio-input">
-                    <option value="720p">720p Fast</option>
-                    <option value="1080p" selected>1080p Full HD</option>
-                    <option value="1440p">1440p QHD</option>
-                  </select>
-                </div>
-              </div>
-
-              <div class="studio-toggles-grid">
-                <label class="checkbox-label"><input type="checkbox" id="editShowHookHeader" checked> <span>🎯 Top Hook Banner</span></label>
-                <label class="checkbox-label"><input type="checkbox" id="editEnableEmojis" checked> <span>🔥 Full-Color Emojis</span></label>
-                <label class="checkbox-label"><input type="checkbox" id="editDynamicZoom" checked> <span>🎬 Micro-Zoom Cuts</span></label>
-                <label class="checkbox-label"><input type="checkbox" id="editProgressBar" checked> <span>⏳ Progress Bar</span></label>
-                <label class="checkbox-label"><input type="checkbox" id="editColorPop" checked> <span>🎨 Color Pop</span></label>
-                <label class="checkbox-label"><input type="checkbox" id="editAudioBoost" checked> <span>🔊 Voice Boost</span></label>
-                <label class="checkbox-label"><input type="checkbox" id="editHookSfx" checked> <span>💥 Opening Whoosh SFX</span></label>
-                <label class="checkbox-label"><input type="checkbox" id="editSeamlessLoop" checked> <span>🔄 Seamless Loop</span></label>
+              <div>
+                <label class="field-lbl">Frame Rate</label>
+                <select id="expFps" class="studio-input">
+                  <option value="24">24 FPS (Film)</option>
+                  <option value="25">25 FPS (PAL)</option>
+                  <option value="30" selected>30 FPS (Standard)</option>
+                  <option value="50">50 FPS</option>
+                  <option value="60">60 FPS (Smooth)</option>
+                </select>
               </div>
             </div>
-          </div>
-        </section>
-      </div>
 
-      <!-- Bottom Multi-Track Editing Timeline -->
-      <section class="card studio-timeline-card">
-        <div class="timeline-header-bar">
-          <div class="trim-controls-group">
-            <span class="tl-badge">✂️ Trim Clip</span>
-            <label>In (s): <input type="number" id="inputTrimStart" step="0.1" min="0" class="trim-num-input"></label>
-            <button type="button" id="btnSetIn" class="btn-mini">Set In = Playhead</button>
-            <label>Out (s): <input type="number" id="inputTrimEnd" step="0.1" min="1" class="trim-num-input"></label>
-            <button type="button" id="btnSetOut" class="btn-mini">Set Out = Playhead</button>
-            <span class="trim-dur-pill">Clip Length: <strong id="trimDurationLabel">0.0s</strong></span>
+            <div class="form-row-2">
+              <div>
+                <label class="field-lbl">Format</label>
+                <select id="expFormat" class="studio-input">
+                  <option value="mp4" selected>MP4 (H.264 + AAC)</option>
+                  <option value="mov">MOV (QuickTime)</option>
+                  <option value="webm">WebM (VP8 + Opus)</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-lbl">Quality Preset</label>
+                <select id="expQuality" class="studio-input">
+                  <option value="low">Low (Fastest / Small)</option>
+                  <option value="medium">Medium (Balanced)</option>
+                  <option value="high" selected>High (Crisp Master)</option>
+                  <option value="custom">Custom CRF</option>
+                </select>
+              </div>
+            </div>
+
+            <div id="customCrfRow" style="display:none;">
+              <label class="field-lbl">Custom CRF (14=Lossless, 34=Smallest): <strong id="crfLabel">20</strong></label>
+              <input type="range" id="expCustomCrf" min="14" max="34" value="20">
+            </div>
+
+            <button type="button" id="btnPanelExport" class="btn-studio-export" style="width:100%; margin-top:10px; padding:11px;">
+              🚀 Start Final Export
+            </button>
           </div>
-          <div class="tl-hint">Drag trim handles on Track 1, drag subtitle blocks on Track 2, or click ruler to scrub</div>
+        </div>
+      </aside>
+
+      <!-- Center: Video Preview Player -->
+      <section class="nle-center-stage card">
+        <div class="monitor-top-bar">
+          <div class="monitor-mode-pills">
+            <button type="button" class="mon-pill active" id="modeLiveBtn">⚡ Live Preview</button>
+            <button type="button" class="mon-pill" id="modeRenderedBtn" disabled>🎬 Rendered Output</button>
+          </div>
+          <span class="source-mode-badge badge-source-ok" id="sourceModeBadge">Open Media to Begin</span>
         </div>
 
-        <div class="timeline-tracks-container" id="timelineContainer">
-          <!-- Playhead Line -->
-          <div class="timeline-playhead" id="timelinePlayhead" style="left: 0%;">
+        <div class="studio-stage-wrap" id="stageContainerWrap">
+          <div class="studio-stage ratio-9-16" id="studioStage">
+            <video id="studioVideo" playsinline preload="auto"></video>
+            <video id="renderedPreviewVideo" playsinline controls loop style="display:none;"></video>
+            <audio id="bgmPreviewAudio" loop preload="none"></audio>
+
+            <!-- Real-time Interactive Overlay Preview -->
+            <div id="liveOverlayLayer" class="live-overlay-layer">
+              <div id="liveHookEmoji" class="live-hook-emoji">🔥</div>
+              <div id="liveHookBanner" class="live-hook-banner">HOOK</div>
+              <div id="liveGfxContainer" class="live-gfx-container"></div>
+              <div id="liveCaptionEmoji" class="live-caption-emoji"></div>
+              <div id="liveCaptionBox" class="live-caption-box"></div>
+              <div id="liveProgressTrack" class="live-progress-track">
+                <div id="liveProgressFill" class="live-progress-fill"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Transport, Speed, Volume & Fullscreen Bar -->
+        <div class="studio-transport">
+          <div class="transport-left">
+            <button type="button" id="btnPlayPause" class="t-btn t-btn-play" title="Play / Pause (Space)">▶️</button>
+            <button type="button" id="btnStepBack" class="t-btn" title="Seek -0.5s (Left Arrow)">⏪</button>
+            <button type="button" id="btnFrameBack" class="t-btn" title="-0.1s">-0.1s</button>
+            <button type="button" id="btnFrameFwd" class="t-btn" title="+0.1s">+0.1s</button>
+            <button type="button" id="btnStepFwd" class="t-btn" title="Seek +0.5s (Right Arrow)">⏩</button>
+          </div>
+
+          <div class="transport-time">
+            <span id="timePlayhead">00:00.00</span> / <span id="timeClipDur">00:00.00</span>
+          </div>
+
+          <div class="transport-right">
+            <select id="playbackSpeedSelect" class="t-select" title="Playback Speed">
+              <option value="0.5">0.5x</option>
+              <option value="1" selected>1x</option>
+              <option value="1.25">1.25x</option>
+              <option value="1.5">1.5x</option>
+              <option value="2">2x</option>
+            </select>
+            <button type="button" id="btnPreviewMute" class="t-btn" title="Mute / Unmute Preview">🔊</button>
+            <input type="range" id="previewVolSlider" min="0" max="100" value="100" style="width:58px;" title="Preview Volume">
+            <label class="loop-toggle" title="Loop playback">
+              <input type="checkbox" id="chkLoopTrim" checked><span>🔁</span>
+            </label>
+            <button type="button" id="btnFullscreen" class="t-btn" title="Fullscreen Preview">⛶</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Sidebar: Context-Sensitive Properties Inspector -->
+      <aside class="nle-right-inspector card">
+        <div class="panel-heading">🎛️ Properties &amp; Controls</div>
+        <div id="propertiesInspectorBody" class="properties-body">
+          <div class="prop-empty-card">
+            <h4>👋 Quick Start Guide</h4>
+            <ol>
+              <li>Pick a clip or upload a video in <strong>Media</strong>.</li>
+              <li>Click or drag on the <strong>Timeline</strong> to scrub.</li>
+              <li>Use <strong>Trim Handles</strong> or <strong>✂️ Split</strong> to edit segments.</li>
+              <li>Click any <strong>Subtitle</strong> or <strong>Text</strong> block to edit text, timing &amp; styling.</li>
+              <li>Use <strong>↩️ Undo / Redo</strong> freely, then <strong>👁️ Preview</strong> &amp; <strong>🚀 Export</strong>.</li>
+            </ol>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- Bottom Multitrack Interactive Timeline -->
+    <section class="nle-timeline-dock card">
+      <div class="timeline-toolbar">
+        <div class="tl-edit-actions">
+          <button type="button" id="btnSplitAtPlayhead" class="t-btn" title="Split Video Clip at Playhead (S)">✂️ Split</button>
+          <button type="button" id="btnDupSelected" class="t-btn" title="Duplicate Selected Clip">📄 Duplicate</button>
+          <button type="button" id="btnMoveLeft" class="t-btn" title="Move Clip Earlier">◀ Reorder</button>
+          <button type="button" id="btnMoveRight" class="t-btn" title="Move Clip Later">Reorder ▶</button>
+          <button type="button" id="btnDeleteSelected" class="t-btn btn-del-seg" title="Delete Selected Item (Del)">🗑️ Delete</button>
+          <span class="trim-dur-pill">Timeline: <strong id="trimDurationLabel">0.0s</strong></span>
+        </div>
+
+        <div class="tl-zoom-controls">
+          <button type="button" id="btnZoomOut" class="t-btn" title="Zoom Out Timeline">➖</button>
+          <input type="range" id="timelineZoomSlider" min="1" max="6" step="0.25" value="1" title="Timeline Zoom">
+          <button type="button" id="btnZoomIn" class="t-btn" title="Zoom In Timeline">➕</button>
+        </div>
+      </div>
+
+      <div class="timeline-scroll-viewport" id="timelineScrollViewport">
+        <div class="timeline-canvas" id="timelineCanvas">
+          <div class="timeline-playhead" id="timelinePlayhead" style="left:110px;">
             <div class="playhead-knob"></div>
           </div>
 
@@ -245,38 +488,102 @@
             <div class="track-lane ruler-lane" id="rulerLane"></div>
           </div>
 
-          <!-- Track 1: Source Video & Trim Handles -->
+          <!-- Track 1: Main Video Track -->
           <div class="timeline-row">
-            <div class="track-label">🎞️ Video Trim</div>
-            <div class="track-lane video-trim-lane" id="videoTrimLane">
-              <div class="trim-mask-left" id="trimMaskLeft"></div>
-              <div class="trim-active-region" id="trimActiveRegion">
-                <div class="trim-handle trim-handle-left" id="trimHandleLeft" title="Drag to adjust Trim In"></div>
-                <span class="trim-region-label" id="trimRegionLabel">Selected Clip</span>
-                <div class="trim-handle trim-handle-right" id="trimHandleRight" title="Drag to adjust Trim Out"></div>
+            <div class="track-label">
+              <span>🎞️ V1 Video</span>
+              <div class="track-toggles">
+                <button type="button" class="trk-eye" data-track="video" title="Toggle Visibility">👁️</button>
+                <button type="button" class="trk-lock" data-track="video" title="Lock Track">🔓</button>
               </div>
-              <div class="trim-mask-right" id="trimMaskRight"></div>
             </div>
+            <div class="track-lane video-clips-lane" id="videoClipsLane"></div>
           </div>
 
-          <!-- Track 2: Subtitles & Timing Blocks -->
+          <!-- Track 2: Additional Video / Overlay Track -->
           <div class="timeline-row">
-            <div class="track-label">💬 Subtitles</div>
-            <div class="track-lane subtitle-blocks-lane" id="subtitleBlocksLane">
-              <!-- Populated dynamically -->
+            <div class="track-label">
+              <span>🖼️ V2 Overlay</span>
+              <div class="track-toggles">
+                <button type="button" class="trk-eye" data-track="overlay" title="Toggle Visibility">👁️</button>
+                <button type="button" class="trk-lock" data-track="overlay" title="Lock Track">🔓</button>
+              </div>
             </div>
+            <div class="track-lane overlay-clips-lane" id="overlayClipsLane"></div>
           </div>
 
-          <!-- Track 3: Hook Banner Track -->
+          <!-- Track 3: Subtitle Track -->
           <div class="timeline-row">
-            <div class="track-label">🔥 Hook &amp; SFX</div>
-            <div class="track-lane hook-track-lane" id="hookTrackLane">
-              <div class="hook-track-block" id="hookTrackBlock">🔥 TOP HOOK BANNER + IMPACT SFX (0.0s – 4.5s)</div>
+            <div class="track-label">
+              <span>💬 S1 Subs</span>
+              <div class="track-toggles">
+                <button type="button" class="trk-eye" data-track="subtitles" title="Toggle Visibility">👁️</button>
+                <button type="button" class="trk-lock" data-track="subtitles" title="Lock Track">🔓</button>
+              </div>
             </div>
+            <div class="track-lane subtitle-blocks-lane" id="subtitleBlocksLane"></div>
+          </div>
+
+          <!-- Track 4: Audio & BGM Track -->
+          <div class="timeline-row">
+            <div class="track-label">
+              <span>🔊 A1 Audio</span>
+              <div class="track-toggles">
+                <button type="button" class="trk-eye" data-track="audio" title="Toggle Audio">👁️</button>
+                <button type="button" class="trk-lock" data-track="audio" title="Lock Track">🔓</button>
+              </div>
+            </div>
+            <div class="track-lane audio-track-lane" id="audioTrackLane"></div>
+          </div>
+
+          <!-- Track 5: Text & Graphics Track -->
+          <div class="timeline-row">
+            <div class="track-label">
+              <span>✏️ T1 GFX</span>
+              <div class="track-toggles">
+                <button type="button" class="trk-eye" data-track="graphics" title="Toggle Visibility">👁️</button>
+                <button type="button" class="trk-lock" data-track="graphics" title="Lock Track">🔓</button>
+              </div>
+            </div>
+            <div class="track-lane graphics-track-lane" id="graphicsTrackLane"></div>
           </div>
         </div>
-      </section>
-    </main>
+      </div>
+    </section>
+  </div>
+
+  <!-- Context Menu -->
+  <div id="timelineContextMenu" class="tl-context-menu" style="display:none;">
+    <button type="button" data-act="split">✂️ Split at Playhead</button>
+    <button type="button" data-act="duplicate">📄 Duplicate</button>
+    <button type="button" data-act="delete" class="ctx-danger">🗑️ Delete</button>
+  </div>
+
+  <!-- Versions Recovery Modal -->
+  <div id="versionsModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-content" style="max-width:480px;">
+      <button type="button" class="modal-close" id="closeVersionsModal">&times;</button>
+      <h3>🕒 Project Version History</h3>
+      <p class="modal-sub">Restore a previously saved snapshot without losing media.</p>
+      <div id="versionsListBody" class="versions-list-body"></div>
+    </div>
+  </div>
+
+  <!-- Shortcuts & First-Time Guide Modal -->
+  <div id="helpGuideModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-content" style="max-width:480px;">
+      <button type="button" class="modal-close" id="closeHelpModal">&times;</button>
+      <h3>⌨️ Shortcuts &amp; Studio Tips</h3>
+      <ul class="help-shortcut-list">
+        <li><code>Space</code> — Play / Pause video</li>
+        <li><code>Left / Right Arrow</code> — Step backward / forward 0.5s</li>
+        <li><code>S</code> — Split selected video clip at playhead</li>
+        <li><code>Ctrl + Z</code> / <code>Ctrl + Y</code> — Undo / Redo edit</li>
+        <li><code>Ctrl + S</code> — Save new version snapshot</li>
+        <li><code>Delete</code> — Delete selected clip, subtitle or overlay</li>
+        <li><strong>Right-click</strong> any timeline block for quick actions</li>
+      </ul>
+    </div>
   </div>
 
   <div id="toastContainer" class="toast-container"></div>

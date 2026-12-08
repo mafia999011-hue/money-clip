@@ -11,7 +11,17 @@ from flask import Flask, request, jsonify, render_template, send_from_directory,
 from werkzeug.utils import secure_filename
 from autoclip.pipeline import AutoClipPipeline
 from autoclip.downloader import download_online_video
-from autoclip.storage import HistoryStorage
+from autoclip.storage import (
+    HistoryStorage,
+    StudioProjectStore,
+    sanitize_filename_in_dir,
+    sanitize_id,
+    ensure_builtin_music_tracks,
+    MUSIC_DIR,
+    ALLOWED_VIDEO_EXTS,
+    ALLOWED_AUDIO_EXTS,
+    ALLOWED_IMAGE_EXTS,
+)
 from autoclip.telemetry import TelemetryStore
 from autoclip.subtitler import SubtitleGenerator
 from autoclip.renderer import VideoRenderer
@@ -23,11 +33,15 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 app.config["UPLOAD_FOLDER"] = os.path.join(BASE_DIR, "uploads")
 app.config["OUTPUT_FOLDER"] = os.path.join(BASE_DIR, "output")
 app.config["DATA_FOLDER"] = os.path.join(BASE_DIR, "data")
+app.config["THUMB_FOLDER"] = os.path.join(app.config["OUTPUT_FOLDER"], "thumbs")
 app.config["MAX_CONTENT_LENGTH"] = 500 * 1024 * 1024  # 500 MB max
 
 os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
 os.makedirs(app.config["OUTPUT_FOLDER"], exist_ok=True)
 os.makedirs(app.config["DATA_FOLDER"], exist_ok=True)
+os.makedirs(app.config["THUMB_FOLDER"], exist_ok=True)
+BUILTIN_MUSIC_TRACKS = ensure_builtin_music_tracks()
+studio_render_controls = {}
 
 history_storage = HistoryStorage(os.path.join(app.config["DATA_FOLDER"], "history.json"))
 CONFIG_FILE = os.path.join(app.config["DATA_FOLDER"], "config.json")
@@ -315,23 +329,379 @@ def status(task_id):
 
 @app.route("/stream/<filename>")
 def stream_video(filename):
-    safe_name = os.path.basename(filename)
-    return send_from_directory(app.config["OUTPUT_FOLDER"], safe_name, mimetype="video/mp4")
+    safe_name = sanitize_filename_in_dir(filename, app.config["OUTPUT_FOLDER"], ALLOWED_VIDEO_EXTS)
+    if not safe_name:
+        return jsonify({"error": "Invalid filename"}), 400
+    ext = os.path.splitext(safe_name.lower())[1]
+    mime = "video/webm" if ext == ".webm" else ("video/quicktime" if ext == ".mov" else "video/mp4")
+    return send_from_directory(app.config["OUTPUT_FOLDER"], safe_name, mimetype=mime)
+
+@app.route("/stream/thumbs/<filename>")
+def stream_thumb(filename):
+    safe_name = sanitize_filename_in_dir(filename, app.config["THUMB_FOLDER"], {".jpg", ".jpeg", ".png"})
+    if not safe_name:
+        return jsonify({"error": "Invalid thumbnail"}), 400
+    return send_from_directory(app.config["THUMB_FOLDER"], safe_name, mimetype="image/jpeg")
+
+@app.route("/music/<filename>")
+def stream_music(filename):
+    safe_name = sanitize_filename_in_dir(filename, MUSIC_DIR, ALLOWED_AUDIO_EXTS)
+    if safe_name:
+        return send_from_directory(MUSIC_DIR, safe_name, mimetype="audio/wav")
+    safe_up = sanitize_filename_in_dir(filename, app.config["UPLOAD_FOLDER"], ALLOWED_AUDIO_EXTS)
+    if safe_up:
+        return send_from_directory(app.config["UPLOAD_FOLDER"], safe_up)
+    return jsonify({"error": "Audio file not found"}), 404
 
 @app.route("/upload/<filename>")
 def stream_upload(filename):
-    safe_name = os.path.basename(filename)
-    return send_from_directory(app.config["UPLOAD_FOLDER"], safe_name, mimetype="video/mp4")
+    safe_name = sanitize_filename_in_dir(
+        filename, app.config["UPLOAD_FOLDER"], ALLOWED_VIDEO_EXTS | ALLOWED_AUDIO_EXTS | ALLOWED_IMAGE_EXTS
+    )
+    if not safe_name:
+        return jsonify({"error": "Invalid filename"}), 400
+    return send_from_directory(app.config["UPLOAD_FOLDER"], safe_name)
 
 @app.route("/api/studio/list", methods=["GET"])
 def studio_list_clips():
     clips = history_storage.get_all_clips()
-    uploads = []
+    uploads_video, uploads_audio, uploads_image = [], [], []
     if os.path.exists(app.config["UPLOAD_FOLDER"]):
         for fn in sorted(os.listdir(app.config["UPLOAD_FOLDER"])):
-            if fn.endswith((".mp4", ".mov", ".mkv")) and not fn.startswith("snippet_"):
-                uploads.append(fn)
-    return jsonify({"clips": clips, "uploads": uploads})
+            if fn.startswith("snippet_") or fn.endswith(".part"):
+                continue
+            ext = os.path.splitext(fn.lower())[1]
+            if ext in ALLOWED_VIDEO_EXTS:
+                uploads_video.append(fn)
+            elif ext in ALLOWED_AUDIO_EXTS:
+                uploads_audio.append(fn)
+            elif ext in ALLOWED_IMAGE_EXTS:
+                uploads_image.append(fn)
+    return jsonify({
+        "clips": clips,
+        "uploads": uploads_video,
+        "audio_assets": uploads_audio,
+        "image_assets": uploads_image,
+        "projects": StudioProjectStore.list_projects(),
+        "builtin_music": BUILTIN_MUSIC_TRACKS,
+        "custom_presets": StudioProjectStore.get_custom_presets(),
+    })
+
+@app.route("/api/studio/upload_asset", methods=["POST"])
+def studio_upload_asset():
+    if "file" not in request.files:
+        return jsonify({"error": "No file uploaded"}), 400
+    f = request.files["file"]
+    if not f.filename:
+        return jsonify({"error": "Empty filename"}), 400
+    filename = secure_filename(f.filename)
+    ext = os.path.splitext(filename.lower())[1]
+    allowed_all = ALLOWED_VIDEO_EXTS | ALLOWED_AUDIO_EXTS | ALLOWED_IMAGE_EXTS
+    if ext not in allowed_all:
+        return jsonify({"error": f"Unsupported file type: {ext}"}), 400
+    unique_name = f"st_{uuid.uuid4().hex[:8]}_{filename}"
+    fp = os.path.join(app.config["UPLOAD_FOLDER"], unique_name)
+    f.save(fp)
+    kind = "video" if ext in ALLOWED_VIDEO_EXTS else ("audio" if ext in ALLOWED_AUDIO_EXTS else "image")
+    info = VideoReframer.get_video_info(fp) if kind == "video" else {}
+    return jsonify({
+        "status": "uploaded",
+        "filename": unique_name,
+        "kind": kind,
+        "url": f"/upload/{unique_name}",
+        "duration": info.get("duration", 0.0),
+    })
+
+@app.route("/api/studio/thumbnails/<source_type>/<filename>", methods=["GET"])
+def studio_get_thumbnails(source_type, filename):
+    base_dir = app.config["UPLOAD_FOLDER"] if source_type == "upload" else app.config["OUTPUT_FOLDER"]
+    safe_name = sanitize_filename_in_dir(filename, base_dir, ALLOWED_VIDEO_EXTS)
+    if not safe_name:
+        return jsonify({"thumbnails": []})
+    fp = os.path.join(base_dir, safe_name)
+    if not os.path.exists(fp):
+        return jsonify({"thumbnails": []})
+    info = VideoReframer.get_video_info(fp)
+    thumbs = VideoRenderer.extract_timeline_thumbnails(
+        fp, info.get("duration", 20.0), app.config["THUMB_FOLDER"], count=10
+    )
+    return jsonify({"thumbnails": thumbs, "duration": info.get("duration", 20.0)})
+
+@app.route("/api/studio/project/open", methods=["POST"])
+def studio_open_project():
+    data = request.json or {}
+    project_id = sanitize_id(data.get("project_id", ""))
+    clip_file = sanitize_filename_in_dir(data.get("clip_file", ""), app.config["OUTPUT_FOLDER"], ALLOWED_VIDEO_EXTS)
+    upload_file = sanitize_filename_in_dir(data.get("upload_file", ""), app.config["UPLOAD_FOLDER"], ALLOWED_VIDEO_EXTS)
+
+    if project_id:
+        proj = StudioProjectStore.get_project(project_id)
+        if not proj:
+            return jsonify({"error": "Project not found"}), 404
+    elif clip_file:
+        # Check if a saved project already links to this clip unless force_new=True
+        existing_id = None
+        if not data.get("force_new"):
+            for p_meta in StudioProjectStore.list_projects():
+                if p_meta.get("linked_clip_file") == clip_file:
+                    existing_id = p_meta.get("project_id")
+                    break
+        if existing_id:
+            proj = StudioProjectStore.get_project(existing_id)
+        else:
+            clip = history_storage.get_clip_by_file(clip_file)
+            if not clip:
+                return jsonify({"error": "Clip not found"}), 404
+            src_name = sanitize_filename_in_dir(clip.get("source_video", ""), app.config["UPLOAD_FOLDER"], ALLOWED_VIDEO_EXTS)
+            has_src = bool(src_name and os.path.exists(os.path.join(app.config["UPLOAD_FOLDER"], src_name)))
+            if has_src:
+                src_fp = os.path.join(app.config["UPLOAD_FOLDER"], src_name)
+                src_dur = clip.get("original_duration") or VideoReframer.get_video_info(src_fp).get("duration", 60.0)
+                s_t = float(clip.get("start_time", 0.0))
+                e_t = float(clip.get("end_time", min(src_dur, s_t + 25.0)))
+                src_type = "upload"
+                active_fn = src_name
+            else:
+                clip_fp = os.path.join(app.config["OUTPUT_FOLDER"], clip_file)
+                src_dur = float(clip.get("duration") or VideoReframer.get_video_info(clip_fp).get("duration", 20.0))
+                s_t, e_t = 0.0, src_dur
+                src_type = "clip"
+                active_fn = clip_file
+
+            words = clip.get("words") or []
+            if not words:
+                ass_fp = os.path.join(app.config["OUTPUT_FOLDER"], f"{os.path.splitext(clip_file)[0]}.ass")
+                words = SubtitleGenerator.parse_ass_words(ass_fp)
+
+            proj = StudioProjectStore.default_project(
+                project_name=clip.get("title") or clip_file,
+                source_filename=active_fn,
+                source_type=src_type,
+                source_duration=src_dur,
+                start_time=s_t,
+                end_time=e_t,
+                words=words,
+                hook_headline=clip.get("hook_headline", ""),
+                settings=clip.get("settings", {}),
+                linked_clip_file=clip_file,
+            )
+            proj = StudioProjectStore.save_project(proj, create_version_snapshot=True)
+    elif upload_file:
+        up_fp = os.path.join(app.config["UPLOAD_FOLDER"], upload_file)
+        if not os.path.exists(up_fp):
+            return jsonify({"error": "Uploaded video not found"}), 404
+        src_dur = VideoReframer.get_video_info(up_fp).get("duration", 30.0)
+        proj = StudioProjectStore.default_project(
+            project_name=os.path.splitext(upload_file)[0][:40],
+            source_filename=upload_file,
+            source_type="upload",
+            source_duration=src_dur,
+            start_time=0.0,
+            end_time=min(src_dur, 45.0),
+        )
+        proj = StudioProjectStore.save_project(proj, create_version_snapshot=True)
+    else:
+        return jsonify({"error": "Provide project_id, clip_file, or upload_file"}), 400
+
+    src_m = proj.get("source_media", {})
+    media_url = f"/upload/{src_m['filename']}" if src_m.get("type") == "upload" else f"/stream/{src_m['filename']}"
+    return jsonify({"project": proj, "media_url": media_url})
+
+@app.route("/api/studio/project/save", methods=["POST"])
+def studio_save_project():
+    data = request.json or {}
+    raw_proj = data.get("project")
+    create_snap = bool(data.get("create_version", False))
+    try:
+        clean = StudioProjectStore.validate_and_sanitize_project(
+            raw_proj, app.config["UPLOAD_FOLDER"], app.config["OUTPUT_FOLDER"]
+        )
+        saved = StudioProjectStore.save_project(clean, create_version_snapshot=create_snap)
+        return jsonify({"status": "saved", "project": saved})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+
+@app.route("/api/studio/project/<project_id>/versions", methods=["GET"])
+def studio_project_versions(project_id):
+    versions = StudioProjectStore.get_versions(project_id)
+    summary = [
+        {"version": v.get("version"), "updated_at": v.get("updated_at"), "project_name": v.get("project_name")}
+        for v in versions
+    ]
+    return jsonify({"versions": summary})
+
+@app.route("/api/studio/project/<project_id>/restore", methods=["POST"])
+def studio_restore_version(project_id):
+    data = request.json or {}
+    target_ver = int(data.get("version", 0))
+    versions = StudioProjectStore.get_versions(project_id)
+    for v in versions:
+        if int(v.get("version", -1)) == target_ver:
+            restored = StudioProjectStore.save_project(v, create_version_snapshot=False)
+            src_m = restored.get("source_media", {})
+            media_url = f"/upload/{src_m['filename']}" if src_m.get("type") == "upload" else f"/stream/{src_m['filename']}"
+            return jsonify({"status": "restored", "project": restored, "media_url": media_url})
+    return jsonify({"error": "Version not found"}), 404
+
+@app.route("/api/studio/project/<project_id>/duplicate", methods=["POST"])
+def studio_duplicate_project(project_id):
+    data = request.json or {}
+    dup = StudioProjectStore.duplicate_project(project_id, new_name=data.get("name"))
+    if not dup:
+        return jsonify({"error": "Project not found"}), 404
+    return jsonify({"status": "duplicated", "project": dup})
+
+@app.route("/api/studio/project/<project_id>", methods=["DELETE"])
+def studio_delete_project(project_id):
+    ok = StudioProjectStore.delete_project(project_id)
+    return jsonify({"status": "deleted" if ok else "failed"})
+
+@app.route("/api/studio/presets", methods=["GET", "POST"])
+def studio_presets():
+    if request.method == "GET":
+        return jsonify({"custom_presets": StudioProjectStore.get_custom_presets()})
+    data = request.json or {}
+    try:
+        updated = StudioProjectStore.save_custom_preset(data.get("name", ""), data.get("style", {}))
+        return jsonify({"status": "saved", "custom_presets": updated})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+
+@app.route("/api/studio/render_project", methods=["POST"])
+def studio_render_project():
+    data = request.json or {}
+    mode = "export" if data.get("mode") == "export" else "preview"
+    raw_proj = data.get("project")
+    try:
+        clean_proj = StudioProjectStore.validate_and_sanitize_project(
+            raw_proj, app.config["UPLOAD_FOLDER"], app.config["OUTPUT_FOLDER"]
+        )
+        StudioProjectStore.save_project(clean_proj, create_version_snapshot=(mode == "export"))
+    except Exception as e:
+        return jsonify({"error": f"Invalid project data: {e}"}), 400
+
+    task_id = f"str_{uuid.uuid4().hex[:8]}"
+    cancel_ev = threading.Event()
+    proc_holder = {}
+    studio_render_controls[task_id] = {"cancel": cancel_ev, "proc_holder": proc_holder}
+
+    tasks[task_id] = {
+        "status": "processing",
+        "progress": 5,
+        "eta_seconds": None,
+        "message": "Starting Money Clip Studio engine...",
+        "result": None,
+        "error": None,
+    }
+
+    def run_nle_worker():
+        try:
+            pid = clean_proj["project_id"]
+            exp_cfg = clean_proj.get("export_settings", {})
+            fmt = "mp4" if mode == "preview" else str(exp_cfg.get("format", "mp4")).lower()
+            if fmt not in ("mp4", "mov", "webm"):
+                fmt = "mp4"
+
+            if mode == "preview":
+                out_name = f"studio_preview_{pid}.{fmt}"
+            else:
+                slug = "".join(c if c.isalnum() or c in "_-" else "_" for c in clean_proj.get("project_name", "clip"))[:24].strip("_") or "edit"
+                out_name = f"studio_{slug}_{pid[-6:]}.{fmt}"
+
+            out_path = os.path.join(app.config["OUTPUT_FOLDER"], out_name)
+
+            def on_prog(msg, pct, eta_s):
+                tasks[task_id]["message"] = msg
+                tasks[task_id]["progress"] = pct
+                if eta_s is not None:
+                    tasks[task_id]["eta_seconds"] = round(max(0.0, eta_s), 1)
+
+            VideoRenderer.render_studio_project(
+                project=clean_proj,
+                uploads_dir=app.config["UPLOAD_FOLDER"],
+                output_dir=app.config["OUTPUT_FOLDER"],
+                music_dir=MUSIC_DIR,
+                output_path=out_path,
+                mode=mode,
+                progress_callback=on_prog,
+                cancel_event=cancel_ev,
+                proc_holder=proc_holder,
+            )
+
+            vcs = clean_proj["tracks"]["video_clips"]
+            total_dur = round(sum(float(c["end"]) - float(c["start"]) for c in vcs), 2)
+            ar_p = clean_proj["aspect_ratio"]["preset"]
+            qual = "720p" if mode == "preview" else exp_cfg.get("resolution", "1080p")
+            cache_bust = int(time.time())
+
+            if mode == "export":
+                history_storage.upsert_clip({
+                    "id": 1,
+                    "title": clean_proj["project_name"],
+                    "hook_headline": clean_proj["subtitle_style"].get("hook_headline", ""),
+                    "start_time": vcs[0]["start"] if vcs else 0.0,
+                    "end_time": vcs[-1]["end"] if vcs else total_dur,
+                    "duration": total_dur,
+                    "quality": qual,
+                    "aspect_ratio": ar_p,
+                    "virality_score": 95,
+                    "hook_score": 95,
+                    "flow_score": 95,
+                    "engagement_score": 95,
+                    "video_file": out_name,
+                    "download_url": f"/download/{out_name}",
+                    "preview_url": f"/stream/{out_name}",
+                    "source_video": clean_proj["source_media"].get("filename", ""),
+                    "project_id": pid,
+                    "words": clean_proj.get("subtitles", []),
+                })
+
+            tasks[task_id]["status"] = "completed"
+            tasks[task_id]["progress"] = 100
+            tasks[task_id]["eta_seconds"] = 0
+            tasks[task_id]["result"] = {
+                "mode": mode,
+                "project_id": pid,
+                "video_file": out_name,
+                "preview_url": f"/stream/{out_name}?t={cache_bust}",
+                "download_url": f"/download/{out_name}",
+                "duration": total_dur,
+                "quality": qual,
+                "aspect_ratio": ar_p,
+                "format": fmt,
+            }
+        except Exception as e:
+            tasks[task_id]["status"] = "cancelled" if cancel_ev.is_set() else "failed"
+            tasks[task_id]["error"] = str(e)
+            if not cancel_ev.is_set():
+                TelemetryStore.record_error(
+                    stage="Studio Export",
+                    message=str(e),
+                    video_name=clean_proj.get("project_name", "Studio Project"),
+                    error_type=type(e).__name__,
+                    details=traceback.format_exc()[-1000:],
+                )
+        finally:
+            studio_render_controls.pop(task_id, None)
+
+    thread = threading.Thread(target=run_nle_worker)
+    thread.daemon = True
+    thread.start()
+    return jsonify({"task_id": task_id, "status": "started"})
+
+@app.route("/api/studio/cancel/<task_id>", methods=["POST"])
+def studio_cancel_render(task_id):
+    ctrl = studio_render_controls.get(task_id)
+    if not ctrl:
+        return jsonify({"status": "not_running"})
+    ctrl["cancel"].set()
+    proc = ctrl.get("proc_holder", {}).get("proc")
+    if proc:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    return jsonify({"status": "cancelling"})
 
 @app.route("/api/studio/clip/<filename>", methods=["GET"])
 def studio_get_clip(filename):
@@ -598,7 +968,9 @@ def studio_render():
 
 @app.route("/download/<filename>")
 def download_clip(filename):
-    safe_name = os.path.basename(filename)
+    safe_name = sanitize_filename_in_dir(filename, app.config["OUTPUT_FOLDER"], ALLOWED_VIDEO_EXTS)
+    if not safe_name:
+        return jsonify({"error": "Invalid filename"}), 400
     return send_from_directory(app.config["OUTPUT_FOLDER"], safe_name, as_attachment=True)
 
 @app.route("/health")
@@ -648,15 +1020,17 @@ def clean_cache():
     now = time.time()
     # Clean files older than 48 hours or temp snippet audio in uploads/
     cleaned_count = 0
-    for folder in [app.config["UPLOAD_FOLDER"], app.config["OUTPUT_FOLDER"]]:
+    for folder in [app.config["UPLOAD_FOLDER"], app.config["OUTPUT_FOLDER"], app.config["THUMB_FOLDER"]]:
         if not os.path.exists(folder):
             continue
         for fn in os.listdir(folder):
             fp = os.path.join(folder, fn)
-            # Remove temp snippets or files older than 48 hours
-            is_snippet = fn.startswith("snippet_") or fn.startswith("test_") or fn.endswith(".wav")
+            if os.path.isdir(fp):
+                continue
+            # Remove temp snippets/previews or files older than 48 hours
+            is_temp = fn.startswith(("snippet_", "test_", "studio_preview_", "st_seg_", "st_gfx_", "st_sub_", "st_track_")) or fn.endswith(".wav")
             is_old = (now - os.path.getmtime(fp)) > (48 * 3600)
-            if is_snippet or (is_old and not fn.endswith(".json")):
+            if is_temp or (is_old and not fn.endswith(".json")):
                 try:
                     freed_bytes += os.path.getsize(fp)
                     os.remove(fp)
